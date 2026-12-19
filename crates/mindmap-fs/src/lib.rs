@@ -2,7 +2,7 @@
 //! settings storage, recent files, and external-modification detection.
 
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -310,9 +310,6 @@ pub fn is_file_read_only(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };
-    if meta.permissions().readonly() {
-        return true;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -320,7 +317,7 @@ pub fn is_file_read_only(path: &Path) -> bool {
     }
     #[cfg(not(unix))]
     {
-        false
+        meta.permissions().readonly()
     }
 }
 
@@ -530,7 +527,7 @@ pub fn atomic_write(target: &Path, bytes: &[u8], make_backup: bool) -> Result<Sa
     // 5. Best-effort directory sync on Unix.
     #[cfg(unix)]
     {
-        let _ = File::open(parent).and_then(|dir| dir.sync_all());
+        let _ = std::fs::File::open(parent).and_then(|dir| dir.sync_all());
     }
     Ok(report)
 }
@@ -920,7 +917,7 @@ mod tests {
     fn read_bytes_rejects_oversized_file_via_metadata() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("huge.mm");
-        let file = File::create(&path).unwrap();
+        let file = fs::File::create(&path).unwrap();
         file.set_len((MAX_FILE_BYTES as u64) + 1).unwrap();
         let err = read_bytes(&path).unwrap_err();
         assert!(matches!(err, FsError::TooLarge { .. }), "{err:?}");
