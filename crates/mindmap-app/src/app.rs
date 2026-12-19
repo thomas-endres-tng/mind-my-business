@@ -3,23 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use eframe::egui::{
-    self, Align, Color32, CursorIcon, FontId, Id, Key, Layout, Modifiers, PointerButton, Pos2,
-    Rect as EguiRect, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2 as EguiVec2,
-    ViewportCommand, text::CCursorRange,
-};
-use mindmap_editor::{Direction, Editor, Viewport};
-use mindmap_fs::{
-    self, AUTOSAVE_INTERVAL, AutosaveTracker, FileBaseline, SaveReport, Settings, SettingsStore,
-};
-use mindmap_layout::{FONT_SIZE, LayoutResult, NODE_H_PADDING, NODE_V_PADDING, compute_layout};
-use mindmap_model::{Color, Document, NodeId};
+use eframe::egui::{self, Id, Pos2, Rect as EguiRect, ViewportCommand};
+use mindmap_editor::Editor;
+use mindmap_fs::{self, AUTOSAVE_INTERVAL, AutosaveTracker, FileBaseline, Settings, SettingsStore};
+use mindmap_layout::{LayoutResult, compute_layout};
+use mindmap_model::{Color, NodeId};
 
-use crate::canvas::{
-    DEFAULT_TEXT_COLOR, EguiMeasurer, PaintParams, SELECTION_BLUE, paint_map, to_color32,
-    to_screen_rect,
-};
-use crate::palette::{SWATCHES, color_to_hex, parse_hex_color, readable_text_color};
+use crate::canvas::EguiMeasurer;
+use crate::palette::color_to_hex;
 
 mod actions;
 mod canvas_ui;
@@ -192,37 +183,43 @@ enum UnsavedChoice {
     Cancel,
 }
 
+/// Application state: the open document, its file, dialogs and UI interaction state.
+///
+/// Public fields are the ones UI integration tests drive directly; everything
+/// else is internal frame-to-frame state.
 pub struct AppState {
     pub editor: Editor,
     pub layout: LayoutResult,
-    pub layout_revision: u64,
-    pub layout_valid: bool,
-    pub viewport_initialized: bool,
-    initial_view_mode: InitialViewMode,
-    pub settings_store: SettingsStore,
     pub settings: Settings,
     pub config_dir: PathBuf,
     pub dialog: Option<Dialog>,
     pub baseline: Option<FileBaseline>,
-    pub autosave_tracker: AutosaveTracker,
-    pub status: Option<StatusMessage>,
-    pub edit_buffer: Option<String>,
+    pub exit_requested: bool,
+    pub last_canvas_rect: Option<EguiRect>,
+    /// File backing the document; `None` for an untitled map.
+    path: Option<PathBuf>,
+    read_only: bool,
+    layout_revision: u64,
+    layout_valid: bool,
+    viewport_initialized: bool,
+    initial_view_mode: InitialViewMode,
+    settings_store: SettingsStore,
+    autosave_tracker: AutosaveTracker,
+    status: Option<StatusMessage>,
+    edit_buffer: Option<String>,
     edit_cursor_pending: Option<CursorPlacement>,
     edit_focus_pending: bool,
     context_menu_target: Option<NodeId>,
     empty_drag_active: bool,
     was_focused: bool,
-    external_notice_key: Option<PackageBaselineKey>,
+    /// Baseline for which the "changed on disk" notice was already shown.
+    external_notice_baseline: Option<FileBaseline>,
     allow_close: bool,
-    pub exit_requested: bool,
     pending_actions: Vec<Action>,
-    pub last_canvas_rect: Option<EguiRect>,
     last_title: String,
     space_used_for_drag: bool,
     last_primary_click: Option<(Pos2, Instant)>,
 }
-
-type PackageBaselineKey = FileBaseline;
 
 impl AppState {
     /// Creates a new app state using the given settings store and config directory.
@@ -231,7 +228,7 @@ impl AppState {
         let now_ms = current_time_ms();
         let editor = Editor::new(now_ms);
         let mut measurer = mindmap_layout::FixedMeasurer::default();
-        let layout = compute_layout(&editor.doc, &mut measurer);
+        let layout = compute_layout(editor.doc(), &mut measurer);
         let mut status = None;
         if let Some(w) = warning {
             status = Some(StatusMessage {
@@ -242,6 +239,8 @@ impl AppState {
         let mut state = Self {
             editor,
             layout,
+            path: None,
+            read_only: false,
             layout_revision: u64::MAX,
             layout_valid: false,
             viewport_initialized: false,
@@ -259,7 +258,7 @@ impl AppState {
             context_menu_target: None,
             empty_drag_active: false,
             was_focused: true,
-            external_notice_key: None,
+            external_notice_baseline: None,
             allow_close: false,
             exit_requested: false,
             pending_actions: Vec::new(),
@@ -277,6 +276,15 @@ impl AppState {
             }));
         }
         state
+    }
+
+    /// File backing the current document, if it has been opened or saved.
+    pub fn document_path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Launches app state and optionally validates/opens a CLI file.
@@ -314,18 +322,13 @@ impl AppState {
 
     pub fn window_title(&self) -> String {
         let name = self
-            .editor
             .path
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Untitled".to_string());
         let dirty = if self.editor.dirty() { "*" } else { "" };
-        let ro = if self.editor.read_only {
-            " (read-only)"
-        } else {
-            ""
-        };
+        let ro = if self.read_only { " (read-only)" } else { "" };
         format!("{dirty}{name}{ro} — {APPLICATION_NAME}")
     }
 
@@ -354,12 +357,12 @@ impl AppState {
     }
 
     pub fn ensure_layout(&mut self, ctx: &egui::Context) {
-        if self.layout_valid && self.layout_revision == self.editor.doc.revision {
+        if self.layout_valid && self.layout_revision == self.editor.doc().revision() {
             return;
         }
         let mut measurer = EguiMeasurer { ctx };
-        self.layout = compute_layout(&self.editor.doc, &mut measurer);
-        self.layout_revision = self.editor.doc.revision;
+        self.layout = compute_layout(self.editor.doc(), &mut measurer);
+        self.layout_revision = self.editor.doc().revision();
         self.layout_valid = true;
     }
 
@@ -392,7 +395,7 @@ impl AppState {
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             if self.dialog.is_none() {
-                if self.editor.edit.is_some() {
+                if self.editor.is_editing() {
                     self.commit_edit_ui();
                 }
                 if self.editor.dirty() {
@@ -462,7 +465,7 @@ impl AppState {
 
         self.render_dialogs(&ctx);
 
-        if self.dialog.is_none() && self.editor.edit.is_none() && !self.modal_open() {
+        if self.dialog.is_none() && !self.editor.is_editing() && !self.modal_open() {
             self.tick_autosave();
         }
 
@@ -486,7 +489,7 @@ impl AppState {
                 ctx.request_repaint_after(STATUS_DURATION - elapsed);
             }
         }
-        if self.editor.dirty() && self.editor.edit.is_none() {
+        if self.editor.dirty() && !self.editor.is_editing() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
@@ -494,32 +497,12 @@ impl AppState {
     fn queue(&mut self, action: Action) {
         self.pending_actions.push(action);
     }
-
-    // -----------------------------------------------------------------------
-    // Menu bar, context menu, status bar
-    // -----------------------------------------------------------------------
-
-    // -----------------------------------------------------------------------
-    // Canvas
-    // -----------------------------------------------------------------------
-
-    // -----------------------------------------------------------------------
-    // Shortcuts
-    // -----------------------------------------------------------------------
-
-    // -----------------------------------------------------------------------
-    // Actions and persistence
-    // -----------------------------------------------------------------------
-
-    // -----------------------------------------------------------------------
-    // Dialogs
-    // -----------------------------------------------------------------------
 }
 
 impl Drop for AppState {
     fn drop(&mut self) {
-        // Best-effort persistence on normal shutdown.
-        let _ = self.settings_store.save(&self.settings);
+        // Best-effort persistence on normal shutdown; failures are logged.
+        self.persist_settings();
     }
 }
 

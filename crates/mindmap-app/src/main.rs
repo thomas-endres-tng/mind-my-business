@@ -42,10 +42,19 @@ fn main() -> ExitCode {
 
     let config_dir = match mindmap_fs::config_dir() {
         Ok(dir) => dir,
-        Err(e) => {
-            eprintln!("warning: {e}; using a temporary configuration directory");
-            std::env::temp_dir().join("mind-my-business-config")
-        }
+        Err(e) => match mindmap_fs::fallback_config_dir() {
+            Ok(dir) => {
+                eprintln!(
+                    "warning: {e}; settings and crash recovery are kept only for this session in {}",
+                    dir.display()
+                );
+                dir
+            }
+            Err(fallback_error) => {
+                eprintln!("error: {e}; {fallback_error}");
+                return ExitCode::from(1);
+            }
+        },
     };
     let settings_store = SettingsStore::new(config_dir.join("settings.json"));
     // Peek at settings for initial window geometry (also normalizes corrupt files).
@@ -71,7 +80,7 @@ fn main() -> ExitCode {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([window.width, window.height])
-            .with_min_inner_size([640.0, 480.0])
+            .with_min_inner_size([mindmap_fs::MIN_WINDOW_WIDTH, mindmap_fs::MIN_WINDOW_HEIGHT])
             .with_maximized(window.maximized)
             .with_title("mind-my-business"),
         ..Default::default()

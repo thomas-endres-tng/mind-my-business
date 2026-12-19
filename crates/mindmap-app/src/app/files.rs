@@ -1,4 +1,15 @@
-use super::*;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use eframe::egui::{self, ViewportCommand};
+use mindmap_editor::Editor;
+use mindmap_fs::SaveReport;
+use mindmap_model::Document;
+
+use super::{
+    AppState, ConflictState, Dialog, InitialViewMode, PathEntryState, PathMode, RecoveryState,
+    SaveOutcome,
+};
 
 impl AppState {
     pub(super) fn install_new_document(&mut self) {
@@ -8,13 +19,13 @@ impl AppState {
         let (w, h) = (self.editor.viewport.width, self.editor.viewport.height);
         self.editor = Editor::new(self.now_ms());
         self.editor.viewport.set_size(w, h);
-        self.editor.path = None;
-        self.editor.read_only = false;
+        self.path = None;
+        self.read_only = false;
         self.initial_view_mode = InitialViewMode::New;
         self.viewport_initialized = false;
         self.layout_valid = false;
         self.baseline = None;
-        self.external_notice_key = None;
+        self.external_notice_baseline = None;
         self.edit_buffer = None;
         self.context_menu_target = None;
         self.dialog = None;
@@ -23,7 +34,7 @@ impl AppState {
     }
 
     pub(super) fn discard_autosave_for_current(&mut self) {
-        let path = if let Some(file) = &self.editor.path {
+        let path = if let Some(file) = &self.path {
             mindmap_fs::autosave_path_for(file)
         } else {
             mindmap_fs::untitled_autosave_path(&self.config_dir)
@@ -65,14 +76,14 @@ impl AppState {
         let (w, h) = (self.editor.viewport.width, self.editor.viewport.height);
         let mut editor = Editor::from_document(doc, dirty);
         editor.viewport.set_size(w, h);
-        editor.read_only = mindmap_fs::is_file_read_only(&path);
-        editor.path = Some(path.clone());
         self.editor = editor;
+        self.read_only = mindmap_fs::is_file_read_only(&path);
+        self.path = Some(path.clone());
         self.initial_view_mode = InitialViewMode::Open;
         self.viewport_initialized = false;
         self.layout_valid = false;
         self.baseline = mindmap_fs::capture_baseline(&path).ok().flatten();
-        self.external_notice_key = None;
+        self.external_notice_baseline = None;
         self.edit_buffer = None;
         self.context_menu_target = None;
         self.dialog = None;
@@ -100,6 +111,8 @@ impl AppState {
         let mut editor = Editor::from_document(doc, true);
         editor.viewport.set_size(w, h);
         self.editor = editor;
+        self.path = None;
+        self.read_only = false;
         self.initial_view_mode = InitialViewMode::Open;
         self.viewport_initialized = false;
         self.layout_valid = false;
@@ -118,10 +131,10 @@ impl AppState {
     }
 
     pub(super) fn save_current(&mut self, ctx: &egui::Context) -> SaveOutcome {
-        let Some(path) = self.editor.path.clone() else {
+        let Some(path) = self.path.clone() else {
             return self.save_as(ctx);
         };
-        if self.editor.read_only {
+        if self.read_only {
             self.show_error(
                 format!("{} is read-only", path.display()),
                 "The file cannot be written. Use File > Save As… to save to a writable location.",
@@ -139,8 +152,8 @@ impl AppState {
 
     pub fn save_to_path_direct(&mut self, path: &Path) -> SaveOutcome {
         crate::logging::debug(format!("saving map to {}", path.display()));
-        let previous_path = self.editor.path.clone();
-        match mindmap_fs::save_document(path, &self.editor.doc) {
+        let previous_path = self.path.clone();
+        match mindmap_fs::save_document(path, self.editor.doc()) {
             Ok(report) => {
                 // Remove autosaves for both old and new paths.
                 if let Some(old) = &previous_path {
@@ -148,11 +161,11 @@ impl AppState {
                 }
                 mindmap_fs::remove_autosave(&mindmap_fs::autosave_path_for(path));
                 mindmap_fs::remove_autosave(&mindmap_fs::untitled_autosave_path(&self.config_dir));
-                self.editor.path = Some(path.to_path_buf());
+                self.path = Some(path.to_path_buf());
                 self.editor.mark_saved();
-                self.editor.read_only = false;
+                self.read_only = false;
                 self.baseline = mindmap_fs::capture_baseline(path).ok().flatten();
-                self.external_notice_key = None;
+                self.external_notice_baseline = None;
                 self.autosave_tracker.mark_saved_or_discarded();
                 self.settings.last_save_dir = path.parent().map(Path::to_path_buf);
                 mindmap_fs::add_recent(&mut self.settings.recent_files, path);
@@ -197,7 +210,6 @@ impl AppState {
 
     pub(super) fn save_as(&mut self, _ctx: &egui::Context) -> SaveOutcome {
         let default_name = self
-            .editor
             .path
             .as_ref()
             .and_then(|p| p.file_name())
@@ -231,16 +243,16 @@ impl AppState {
     }
 
     pub(super) fn check_external_on_focus(&mut self) {
-        let Some(path) = self.editor.path.clone() else {
+        let Some(path) = self.path.clone() else {
             return;
         };
         let Some(baseline) = self.baseline.clone() else {
             return;
         };
         if mindmap_fs::is_externally_modified(&path, &baseline)
-            && self.external_notice_key.as_ref() != Some(&baseline)
+            && self.external_notice_baseline.as_ref() != Some(&baseline)
         {
-            self.external_notice_key = Some(baseline);
+            self.external_notice_baseline = Some(baseline);
             self.dialog = Some(Dialog::Notice {
                 title: "File changed on disk".to_string(),
                 message: format!(
@@ -261,25 +273,26 @@ impl AppState {
 
     pub(super) fn tick_autosave(&mut self) {
         let now = Instant::now();
-        let revision = self.editor.doc.revision;
+        let revision = self.editor.doc().revision();
         if !self
             .autosave_tracker
             .tick(now, self.editor.dirty(), revision)
         {
             return;
         }
+        // A failure is already shown in the status bar and logged by `autosave_now`.
         let _ = self.autosave_now();
     }
 
     /// Writes an autosave snapshot immediately (also used by tests).
     pub fn autosave_now(&mut self) -> Result<(), mindmap_fs::FsError> {
-        let revision = self.editor.doc.revision;
-        let path = if let Some(file) = &self.editor.path {
+        let revision = self.editor.doc().revision();
+        let path = if let Some(file) = &self.path {
             mindmap_fs::autosave_path_for(file)
         } else {
             mindmap_fs::untitled_autosave_path(&self.config_dir)
         };
-        match mindmap_fs::write_autosave(&path, &self.editor.doc) {
+        match mindmap_fs::write_autosave(&path, self.editor.doc()) {
             Ok(()) => {
                 crate::logging::debug(format!("autosaved to {}", path.display()));
                 self.autosave_tracker.record_autosaved(revision);

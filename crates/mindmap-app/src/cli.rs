@@ -32,28 +32,41 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Result<CliAction
     let mut file: Option<PathBuf> = None;
     let mut help = false;
     let mut version = false;
+    let mut options_ended = false;
 
     for arg in iter {
         let lossy = arg.to_string_lossy();
-        if lossy == "-h" || lossy == "--help" {
-            help = true;
-        } else if lossy == "-V" || lossy == "--version" {
-            version = true;
-        } else if lossy.starts_with('-') && lossy != "-" {
-            return Err(CliError {
-                message: format!("unknown option `{lossy}`\n\n{}", usage()),
-            });
-        } else {
-            if file.is_some() {
-                return Err(CliError {
-                    message: format!(
-                        "expected at most one file argument, but received another: `{lossy}`\n\n{}",
-                        usage()
-                    ),
-                });
+        if !options_ended {
+            match lossy.as_ref() {
+                "--" => {
+                    options_ended = true;
+                    continue;
+                }
+                "-h" | "--help" => {
+                    help = true;
+                    continue;
+                }
+                "-V" | "--version" => {
+                    version = true;
+                    continue;
+                }
+                option if option.starts_with('-') && option != "-" => {
+                    return Err(CliError {
+                        message: format!("unknown option `{option}`\n\n{}", usage()),
+                    });
+                }
+                _ => {}
             }
-            file = Some(PathBuf::from(arg));
         }
+        if file.is_some() {
+            return Err(CliError {
+                message: format!(
+                    "expected at most one file argument, but received another: `{lossy}`\n\n{}",
+                    usage()
+                ),
+            });
+        }
+        file = Some(PathBuf::from(arg));
     }
     if help {
         return Ok(CliAction::Help);
@@ -66,7 +79,7 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Result<CliAction
 
 pub fn usage() -> String {
     format!(
-        "Usage: {BIN_NAME} [OPTIONS] [FILE]\n\
+        "Usage: {BIN_NAME} [OPTIONS] [--] [FILE]\n\
          \n\
          Open and edit .mm mind maps.\n\
          \n\
@@ -76,6 +89,7 @@ pub fn usage() -> String {
          Options:\n\
          \x20 -h, --help           Print help and exit\n\
          \x20 -V, --version        Print version and exit\n\
+         \x20 --                   Treat the next argument as a file even if it starts with `-`\n\
          \n\
          Exit codes:\n\
          \x20 0  Success\n\
@@ -130,6 +144,28 @@ mod tests {
         let err = parse_args(args(&["m", "--nope"])).unwrap_err();
         assert!(err.message.contains("unknown option"));
         let err = parse_args(args(&["m", "a.mm", "b.mm"])).unwrap_err();
+        assert!(err.message.contains("at most one file"));
+    }
+
+    #[test]
+    fn double_dash_ends_option_parsing() {
+        assert_eq!(
+            parse_args(args(&["m", "--", "-notes.mm"])).unwrap(),
+            CliAction::Run {
+                file: Some(PathBuf::from("-notes.mm"))
+            }
+        );
+        assert_eq!(
+            parse_args(args(&["m", "--", "--help"])).unwrap(),
+            CliAction::Run {
+                file: Some(PathBuf::from("--help"))
+            }
+        );
+        assert_eq!(
+            parse_args(args(&["m", "--"])).unwrap(),
+            CliAction::Run { file: None }
+        );
+        let err = parse_args(args(&["m", "--", "a.mm", "b.mm"])).unwrap_err();
         assert!(err.message.contains("at most one file"));
     }
 

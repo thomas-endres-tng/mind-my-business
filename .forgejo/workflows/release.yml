@@ -3,11 +3,33 @@ name: Release
 on:
   push:
     tags:
-      - "**"
+      - "v*"
+
+# Actions are pinned to full commit SHAs; the tag is noted for updates.
+# Rust is installed by scripts/ci/install-rust.sh (checksum-verified, pinned versions).
 
 jobs:
+  verify:
+    name: Format, Clippy and tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: https://code.forgejo.org/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/install-rust.sh
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+
   build:
     name: Build ${{ matrix.platform }}
+    needs: verify
     strategy:
       fail-fast: false
       matrix:
@@ -27,15 +49,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
-        uses: https://code.forgejo.org/actions/checkout@v7
+        uses: https://code.forgejo.org/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Build release binary
         shell: bash
         run: |
           set -euo pipefail
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile default --default-toolchain stable
-          . "$HOME/.cargo/env"
-          rustup target add "${{ matrix.target }}"
+          source scripts/ci/install-rust.sh "${{ matrix.target }}"
           cargo build --release --locked -p mindmap-app --bin mind-my-business --target "${{ matrix.target }}"
 
       - name: Stage release asset
@@ -52,7 +74,7 @@ jobs:
           fi
 
       - name: Upload build artifact
-        uses: https://code.forgejo.org/actions/upload-artifact@v7
+        uses: https://code.forgejo.org/actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.platform }}
           path: dist/*
@@ -64,10 +86,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: https://code.forgejo.org/actions/checkout@v7
+        uses: https://code.forgejo.org/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download build artifacts
-        uses: https://code.forgejo.org/actions/download-artifact@v8
+        uses: https://code.forgejo.org/actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: downloaded
 
@@ -84,7 +108,7 @@ jobs:
           ls -lh
 
       - name: Publish Forgejo release
-        uses: https://code.forgejo.org/actions/forgejo-release@v2
+        uses: https://code.forgejo.org/actions/forgejo-release@98265452477dafb3f0f27ba9c462c90b18cb44fd # v2.13.4
         with:
           direction: upload
           release-dir: release

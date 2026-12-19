@@ -98,9 +98,13 @@ pub enum TextSource {
 }
 
 /// One node in the mind map tree.
+///
+/// Node properties are public. Identity (`xml_id`) and tree links (`parent`,
+/// `children`) are private: once a node belongs to a [`Document`], only the
+/// document can change them, which keeps the tree invariants intact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
-    pub xml_id: String,
+    xml_id: String,
     pub text: String,
     pub text_source: TextSource,
     pub created_ms: Option<i64>,
@@ -110,8 +114,8 @@ pub struct Node {
     pub text_color: Option<Color>,
     pub background_color: Option<Color>,
     pub edge_color: Option<Color>,
-    pub parent: Option<NodeId>,
-    pub children: Vec<NodeId>,
+    parent: Option<NodeId>,
+    children: Vec<NodeId>,
     pub unknown_attrs: Vec<(String, String)>,
     pub unknown_children: Vec<RawNode>,
     pub edge_unknown_attrs: Vec<(String, String)>,
@@ -136,6 +140,32 @@ impl Node {
             unknown_children: Vec::new(),
             edge_unknown_attrs: Vec::new(),
         }
+    }
+
+    pub fn xml_id(&self) -> &str {
+        &self.xml_id
+    }
+
+    pub fn parent(&self) -> Option<NodeId> {
+        self.parent
+    }
+
+    pub fn children(&self) -> &[NodeId] {
+        &self.children
+    }
+
+    /// Replaces the persistent ID of a detached node (used while assembling a tree).
+    pub fn with_xml_id(mut self, xml_id: String) -> Self {
+        self.xml_id = xml_id;
+        self
+    }
+
+    /// Sets the tree links of a detached node (used while assembling a tree).
+    /// The result is checked by [`Document::from_parts`].
+    pub fn with_links(mut self, parent: Option<NodeId>, children: Vec<NodeId>) -> Self {
+        self.parent = parent;
+        self.children = children;
+        self
     }
 
     pub fn has_edge_content(&self) -> bool {
@@ -185,16 +215,53 @@ impl fmt::Display for ModelError {
 
 impl std::error::Error for ModelError {}
 
+/// Before-images of everything a recorded change touched.
+///
+/// Produced by [`Document::end_change`]; applying it with [`Document::revert`]
+/// restores the recorded state and yields the inverse change. Memory is
+/// proportional to the touched nodes, not to the document size.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChangeSet {
+    nodes: BTreeMap<NodeId, Option<Node>>,
+    map_meta: Option<MapMeta>,
+}
+
+impl ChangeSet {
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty() && self.map_meta.is_none()
+    }
+
+    /// Number of node before-images held by this change.
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+}
+
 /// The validated mind map document.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// All mutation goes through `Document` methods. While a change is being
+/// recorded (see [`Document::begin_change`]), every mutable access stores the
+/// before-image of the touched node so the change can be reverted exactly.
+#[derive(Debug, Clone)]
 pub struct Document {
     root: NodeId,
     nodes: BTreeMap<NodeId, Node>,
     next_internal_id: u32,
     next_xml_id: u64,
-    pub map_meta: MapMeta,
-    pub revision: u64,
+    map_meta: MapMeta,
+    revision: u64,
+    journal: Option<ChangeSet>,
 }
+
+/// Documents are equal when their content is equal; the revision counter and
+/// any in-progress change recording are bookkeeping and not compared.
+impl PartialEq for Document {
+    fn eq(&self, other: &Self) -> bool {
+        self.root == other.root && self.nodes == other.nodes && self.map_meta == other.map_meta
+    }
+}
+
+impl Eq for Document {}
 
 impl Document {
     /// Creates a new single-root document with the default root text.
@@ -210,11 +277,11 @@ impl Document {
                 ..MapMeta::default()
             },
             revision: 0,
+            journal: None,
         };
         let xml_id = doc.generate_id();
-        let mut node = Node::new(xml_id, "New Mindmap".to_string(), now_ms);
-        node.parent = None;
-        doc.nodes.insert(root, node);
+        doc.nodes
+            .insert(root, Node::new(xml_id, "New Mindmap".to_string(), now_ms));
         doc
     }
 
@@ -241,6 +308,7 @@ impl Document {
             next_xml_id: max_suffix.saturating_add(1),
             map_meta,
             revision: 0,
+            journal: None,
         };
         doc.validate()?;
         Ok(doc)
@@ -250,11 +318,36 @@ impl Document {
         self.root
     }
 
+    /// Monotonic change counter; increases on every mutation (including undo/redo).
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn map_meta(&self) -> &MapMeta {
+        &self.map_meta
+    }
+
+    pub fn map_meta_mut(&mut self) -> &mut MapMeta {
+        if let Some(journal) = self.journal.as_mut()
+            && journal.map_meta.is_none()
+        {
+            journal.map_meta = Some(self.map_meta.clone());
+        }
+        self.touch();
+        &mut self.map_meta
+    }
+
     pub fn node(&self, id: NodeId) -> Option<&Node> {
         self.nodes.get(&id)
     }
 
+    /// Mutable access to a node's properties. Counts as a change.
     pub fn node_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        if !self.nodes.contains_key(&id) {
+            return None;
+        }
+        self.record(id);
+        self.touch();
         self.nodes.get_mut(&id)
     }
 
@@ -265,9 +358,9 @@ impl Document {
             .expect("validated node id must exist in document")
     }
 
+    /// Like [`Document::node_mut`] but panics for unknown IDs.
     pub fn expect_node_mut(&mut self, id: NodeId) -> &mut Node {
-        self.nodes
-            .get_mut(&id)
+        self.node_mut(id)
             .expect("validated node id must exist in document")
     }
 
@@ -346,10 +439,9 @@ impl Document {
         let mut stack = vec![self.root];
         while let Some(id) = stack.pop() {
             out.push(id);
-            if !self.expect_node(id).folded {
-                for child in self.expect_node(id).children.iter().rev() {
-                    stack.push(*child);
-                }
+            let node = self.expect_node(id);
+            if !node.folded {
+                stack.extend(node.children.iter().rev());
             }
         }
         out
@@ -360,28 +452,27 @@ impl Document {
         let mut out = Vec::new();
         let mut stack = vec![id];
         while let Some(n) = stack.pop() {
-            if !self.contains(n) {
+            let Some(node) = self.nodes.get(&n) else {
                 continue;
-            }
+            };
             out.push(n);
-            for child in self.expect_node(n).children.iter().rev() {
-                stack.push(*child);
-            }
+            stack.extend(node.children.iter().rev());
         }
         out
     }
 
-    pub fn generate_id(&mut self) -> String {
-        loop {
-            let candidate = format!("ID_{}", self.next_xml_id);
-            self.next_xml_id = self.next_xml_id.saturating_add(1);
-            if !self.nodes.values().any(|n| n.xml_id == candidate) {
-                return candidate;
-            }
-        }
+    /// Allocates the next `ID_<n>`. `next_xml_id` is always greater than every
+    /// numeric ID suffix in the document, so this never collides and is O(1).
+    fn generate_id(&mut self) -> String {
+        let candidate = format!("ID_{}", self.next_xml_id);
+        self.next_xml_id = self.next_xml_id.saturating_add(1);
+        candidate
     }
 
     /// Inserts a fresh node under `parent` at `index` (or append when None).
+    ///
+    /// # Panics
+    /// If `parent` is not part of the document.
     pub fn insert_new_node(
         &mut self,
         parent: NodeId,
@@ -389,44 +480,63 @@ impl Document {
         text: String,
         now_ms: i64,
     ) -> NodeId {
+        assert!(self.contains(parent), "parent must exist in document");
         let xml_id = self.generate_id();
         let id = NodeId(self.next_internal_id);
         self.next_internal_id = self.next_internal_id.saturating_add(1);
+        self.record(id);
+        self.record(parent);
         let mut node = Node::new(xml_id, text, now_ms);
         node.parent = Some(parent);
         self.nodes.insert(id, node);
-        let parent_node = self.expect_node_mut(parent);
+        let siblings = &mut self.nodes.get_mut(&parent).expect("checked above").children;
         match index {
-            Some(i) => parent_node
-                .children
-                .insert(i.min(parent_node.children.len()), id),
-            None => parent_node.children.push(id),
+            Some(i) => siblings.insert(i.min(siblings.len()), id),
+            None => siblings.push(id),
         }
-        self.revision = self.revision.saturating_add(1);
+        self.touch();
         id
     }
 
-    /// Removes the subtree rooted at `id` (root cannot be removed). Returns removed nodes.
-    pub fn remove_subtree(&mut self, id: NodeId) -> Option<Vec<(NodeId, Node)>> {
+    /// Removes the subtree rooted at `id` (root cannot be removed).
+    /// Returns the number of removed nodes.
+    pub fn remove_subtree(&mut self, id: NodeId) -> Option<usize> {
         if id == self.root || !self.contains(id) {
             return None;
         }
         let parent = self.parent(id)?;
-        if let Some(pos) = self.children(parent).iter().position(|c| *c == id) {
-            self.expect_node_mut(parent).children.remove(pos);
+        self.record(parent);
+        if let Some(parent_node) = self.nodes.get_mut(&parent) {
+            parent_node.children.retain(|c| *c != id);
         }
         let ids = self.subtree_ids(id);
-        let mut removed = Vec::with_capacity(ids.len());
-        for n in ids {
-            if let Some(node) = self.nodes.remove(&n) {
-                removed.push((n, node));
+        for n in &ids {
+            if let Some(node) = self.nodes.remove(n) {
+                self.record_removed(*n, node);
             }
         }
-        self.revision = self.revision.saturating_add(1);
-        Some(removed)
+        self.touch();
+        Some(ids.len())
+    }
+
+    /// Swaps two children of `parent` by index. Returns false for invalid input.
+    pub fn swap_children(&mut self, parent: NodeId, a: usize, b: usize) -> bool {
+        let len = self.children(parent).len();
+        if a >= len || b >= len {
+            return false;
+        }
+        self.record(parent);
+        self.nodes
+            .get_mut(&parent)
+            .expect("parent has children")
+            .children
+            .swap(a, b);
+        self.touch();
+        true
     }
 
     /// Detaches a node (with its subtree) from its parent without deleting it.
+    /// The document is temporarily invalid until the node is re-attached.
     pub fn detach_subtree(&mut self, id: NodeId) -> bool {
         if id == self.root {
             return false;
@@ -437,9 +547,15 @@ impl Document {
         let Some(pos) = self.children(parent).iter().position(|c| *c == id) else {
             return false;
         };
-        self.expect_node_mut(parent).children.remove(pos);
-        self.expect_node_mut(id).parent = None;
-        self.revision = self.revision.saturating_add(1);
+        self.record(parent);
+        self.record(id);
+        self.nodes
+            .get_mut(&parent)
+            .expect("parent exists")
+            .children
+            .remove(pos);
+        self.nodes.get_mut(&id).expect("node exists").parent = None;
+        self.touch();
         true
     }
 
@@ -459,19 +575,82 @@ impl Document {
             }
             cur = self.parent(c);
         }
-        self.expect_node_mut(id).parent = Some(parent);
-        let parent_node = self.expect_node_mut(parent);
+        self.record(id);
+        self.record(parent);
+        self.nodes.get_mut(&id).expect("node exists").parent = Some(parent);
+        let siblings = &mut self.nodes.get_mut(&parent).expect("parent exists").children;
         match index {
-            Some(i) => parent_node
-                .children
-                .insert(i.min(parent_node.children.len()), id),
-            None => parent_node.children.push(id),
+            Some(i) => siblings.insert(i.min(siblings.len()), id),
+            None => siblings.push(id),
         }
-        self.revision = self.revision.saturating_add(1);
+        self.touch();
         true
     }
 
-    pub fn bump_revision(&mut self) {
+    // -----------------------------------------------------------------------
+    // Change recording
+    // -----------------------------------------------------------------------
+
+    /// Starts recording before-images of all subsequent mutations.
+    ///
+    /// # Panics
+    /// If a change is already being recorded.
+    pub fn begin_change(&mut self) {
+        assert!(self.journal.is_none(), "a change is already being recorded");
+        self.journal = Some(ChangeSet::default());
+    }
+
+    pub fn is_recording_change(&self) -> bool {
+        self.journal.is_some()
+    }
+
+    /// Stops recording and returns the recorded change (empty if none was active).
+    pub fn end_change(&mut self) -> ChangeSet {
+        self.journal.take().unwrap_or_default()
+    }
+
+    /// Restores the before-images in `change` and returns the inverse change,
+    /// which re-applies what was just reverted.
+    pub fn revert(&mut self, change: ChangeSet) -> ChangeSet {
+        let mut inverse = ChangeSet::default();
+        for (id, before) in change.nodes {
+            if self.journal.is_some() {
+                self.record(id);
+            }
+            let current = match before {
+                Some(node) => self.nodes.insert(id, node),
+                None => self.nodes.remove(&id),
+            };
+            inverse.nodes.insert(id, current);
+        }
+        if let Some(meta) = change.map_meta {
+            if let Some(journal) = self.journal.as_mut()
+                && journal.map_meta.is_none()
+            {
+                journal.map_meta = Some(self.map_meta.clone());
+            }
+            inverse.map_meta = Some(std::mem::replace(&mut self.map_meta, meta));
+        }
+        self.touch();
+        debug_assert!(self.validate().is_ok(), "{:?}", self.validate());
+        inverse
+    }
+
+    fn record(&mut self, id: NodeId) {
+        if let Some(journal) = self.journal.as_mut()
+            && !journal.nodes.contains_key(&id)
+        {
+            journal.nodes.insert(id, self.nodes.get(&id).cloned());
+        }
+    }
+
+    fn record_removed(&mut self, id: NodeId, node: Node) {
+        if let Some(journal) = self.journal.as_mut() {
+            journal.nodes.entry(id).or_insert(Some(node));
+        }
+    }
+
+    fn touch(&mut self) {
         self.revision = self.revision.saturating_add(1);
     }
 
@@ -534,7 +713,8 @@ impl Document {
     }
 }
 
-fn numeric_id_suffix(id: &str) -> Option<u64> {
+/// Numeric part of an `ID_<n>` identifier.
+pub fn numeric_id_suffix(id: &str) -> Option<u64> {
     let rest = id.strip_prefix("ID_")?;
     if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -561,7 +741,7 @@ mod tests {
         assert_eq!(doc.node_count(), 1);
         let root = doc.expect_node(doc.root_id());
         assert_eq!(root.text, "New Mindmap");
-        assert!(root.xml_id.starts_with("ID_"));
+        assert!(root.xml_id().starts_with("ID_"));
         assert_eq!(root.created_ms, Some(42));
         assert_eq!(root.modified_ms, Some(42));
         assert!(!root.folded);
@@ -600,30 +780,45 @@ mod tests {
         assert_eq!(doc.visible_nodes_preorder(), vec![root]);
     }
 
+    fn parts(nodes: Vec<(u32, &str, Option<u32>, Vec<u32>)>) -> BTreeMap<NodeId, Node> {
+        nodes
+            .into_iter()
+            .map(|(id, xml_id, parent, children)| {
+                let node = Node::new(xml_id.into(), String::new(), 0).with_links(
+                    parent.map(NodeId),
+                    children.into_iter().map(NodeId).collect(),
+                );
+                (NodeId(id), node)
+            })
+            .collect()
+    }
+
     #[test]
-    fn id_generation_skips_existing_and_keeps_format() {
-        let mut doc = Document::new(0);
+    fn id_generation_continues_after_highest_existing_id() {
+        let nodes = parts(vec![
+            (0, "ID_7", None, vec![1]),
+            (1, "custom", Some(0), vec![]),
+        ]);
+        let mut doc = Document::from_parts(NodeId(0), nodes, MapMeta::default()).unwrap();
         let root = doc.root_id();
-        doc.expect_node_mut(root).xml_id = "ID_7".into();
         let a = doc.insert_new_node(root, None, "A".into(), 0);
         let b = doc.insert_new_node(root, None, "B".into(), 0);
-        assert_eq!(doc.expect_node(a).xml_id, "ID_2");
-        assert_eq!(doc.expect_node(b).xml_id, "ID_3");
-        // allocator never collides with existing IDs
+        assert_eq!(doc.expect_node(a).xml_id(), "ID_8");
+        assert_eq!(doc.expect_node(b).xml_id(), "ID_9");
         let mut ids = BTreeSet::new();
         for _ in 0..20 {
             let id = doc.generate_id();
             assert!(ids.insert(id.clone()));
             assert!(id.starts_with("ID_"));
         }
+        assert!(doc.validate().is_ok());
     }
 
     #[test]
     fn subtree_removal_a_and_restore_via_attach() {
         let (mut doc, ids) = doc_with_children();
         let (root, a, b, c) = (ids[0], ids[1], ids[2], ids[3]);
-        let removed = doc.remove_subtree(a).unwrap();
-        assert_eq!(removed.len(), 2);
+        assert_eq!(doc.remove_subtree(a), Some(2));
         assert!(!doc.contains(a) && !doc.contains(c));
         assert_eq!(doc.children(root), &[b]);
         assert!(doc.validate().is_ok());
@@ -633,19 +828,99 @@ mod tests {
     }
 
     #[test]
-    fn validation_detects_corruption() {
-        let (mut doc, ids) = doc_with_children();
-        let (root, _a, _b, _c) = (ids[0], ids[1], ids[2], ids[3]);
-        doc.expect_node_mut(root).children.clear();
+    fn from_parts_rejects_corrupt_trees() {
+        let unreachable = parts(vec![
+            (0, "ID_1", None, vec![]),
+            (1, "ID_2", Some(0), vec![]),
+        ]);
         assert!(matches!(
-            doc.validate(),
+            Document::from_parts(NodeId(0), unreachable, MapMeta::default()),
             Err(ModelError::ParentLinkMismatch(_)) | Err(ModelError::Unreachable(_))
         ));
 
-        let (mut doc2, ids2) = doc_with_children();
-        let (_root, a2, b2, _c2) = (ids2[0], ids2[1], ids2[2], ids2[3]);
-        doc2.expect_node_mut(b2).xml_id = doc2.expect_node(a2).xml_id.clone();
-        assert!(matches!(doc2.validate(), Err(ModelError::DuplicateId(_))));
+        let duplicate = parts(vec![
+            (0, "ID_1", None, vec![1]),
+            (1, "ID_1", Some(0), vec![]),
+        ]);
+        assert!(matches!(
+            Document::from_parts(NodeId(0), duplicate, MapMeta::default()),
+            Err(ModelError::DuplicateId(_))
+        ));
+
+        let cycle = parts(vec![
+            (0, "ID_1", None, vec![1]),
+            (1, "ID_2", Some(0), vec![2]),
+            (2, "ID_3", Some(1), vec![1]),
+        ]);
+        assert!(Document::from_parts(NodeId(0), cycle, MapMeta::default()).is_err());
+    }
+
+    #[test]
+    fn recorded_change_reverts_exactly_and_inverse_reapplies() {
+        let (mut doc, ids) = doc_with_children();
+        let (root, a, b, c) = (ids[0], ids[1], ids[2], ids[3]);
+        let original = doc.clone();
+
+        doc.begin_change();
+        doc.expect_node_mut(b).text = "edited".into();
+        let d = doc.insert_new_node(c, None, "D".into(), 5);
+        doc.remove_subtree(a);
+        doc.map_meta_mut()
+            .unknown_attrs
+            .push(("k".into(), "v".into()));
+        let change = doc.end_change();
+        assert!(!doc.is_recording_change());
+        // Only touched nodes are recorded: root, a, b, c and the new d.
+        assert_eq!(change.node_count(), 5);
+        let after = doc.clone();
+
+        let revision_before_undo = doc.revision();
+        let inverse = doc.revert(change);
+        assert_eq!(doc, original);
+        assert!(
+            doc.revision() > revision_before_undo,
+            "revision is monotonic"
+        );
+        assert!(!doc.contains(d));
+        assert_eq!(doc.children(root), &[a, b]);
+
+        let again = doc.revert(inverse);
+        assert_eq!(doc, after);
+        doc.revert(again);
+        assert_eq!(doc, original);
+    }
+
+    #[test]
+    fn mutations_without_recording_produce_empty_change() {
+        let (mut doc, ids) = doc_with_children();
+        doc.expect_node_mut(ids[1]).folded = true;
+        assert!(doc.end_change().is_empty());
+    }
+
+    #[test]
+    fn detach_and_attach_are_recorded() {
+        let (mut doc, ids) = doc_with_children();
+        let (root, a, b, c) = (ids[0], ids[1], ids[2], ids[3]);
+        let original = doc.clone();
+        doc.begin_change();
+        assert!(doc.detach_subtree(c));
+        assert!(doc.attach_subtree(c, b, None));
+        assert_eq!(doc.parent(c), Some(b));
+        assert!(doc.validate().is_ok());
+        let change = doc.end_change();
+        doc.revert(change);
+        assert_eq!(doc, original);
+        assert_eq!(doc.children(a), &[c]);
+        assert_eq!(doc.children(root), &[a, b]);
+    }
+
+    #[test]
+    fn equality_ignores_bookkeeping() {
+        let (mut doc, ids) = doc_with_children();
+        let copy = doc.clone();
+        let _ = doc.expect_node_mut(ids[1]);
+        assert_ne!(doc.revision(), copy.revision());
+        assert_eq!(doc, copy);
     }
 
     #[test]

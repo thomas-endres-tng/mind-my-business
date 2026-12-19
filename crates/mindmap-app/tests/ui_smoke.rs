@@ -61,8 +61,8 @@ fn renders_new_map_menus_and_status_bar() {
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text,
         "New Mindmap"
     );
@@ -78,15 +78,15 @@ fn keyboard_create_edit_commit_and_undo_redo() {
 
     harness.key_press(Key::Tab);
     harness.run();
-    assert!(harness.state().editor.edit.is_some());
-    let new_id = harness.state().editor.selection;
+    assert!(harness.state().editor.is_editing());
+    let new_id = harness.state().editor.selected_id();
     assert_eq!(
         new_id,
         harness
             .state()
             .editor
-            .doc
-            .children(harness.state().editor.doc.root_id())[0]
+            .doc()
+            .children(harness.state().editor.doc().root_id())[0]
     );
 
     type_text(&mut harness, "Child one");
@@ -94,30 +94,30 @@ fn keyboard_create_edit_commit_and_undo_redo() {
     harness.key_press(Key::Enter);
     harness.run();
     let state = harness.state();
-    assert!(state.editor.edit.is_none());
-    let root = state.editor.doc.root_id();
-    assert_eq!(state.editor.doc.children(root).len(), 1);
-    let child = state.editor.doc.children(root)[0];
-    assert_eq!(state.editor.doc.expect_node(child).text, "Child one");
+    assert!(!state.editor.is_editing());
+    let root = state.editor.doc().root_id();
+    assert_eq!(state.editor.doc().children(root).len(), 1);
+    let child = state.editor.doc().children(root)[0];
+    assert_eq!(state.editor.doc().expect_node(child).text, "Child one");
     assert!(state.editor.dirty());
     assert!(state.window_title().starts_with('*'));
 
     // Undo removes the created node in one step.
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run();
-    assert_eq!(harness.state().editor.doc.children(root).len(), 0);
+    assert_eq!(harness.state().editor.doc().children(root).len(), 0);
     assert!(!harness.state().editor.dirty());
 
     // Redo restores it.
     harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     harness.run();
-    assert_eq!(harness.state().editor.doc.children(root).len(), 1);
+    assert_eq!(harness.state().editor.doc().children(root).len(), 1);
     assert_eq!(
         harness
             .state()
             .editor
-            .doc
-            .expect_node(harness.state().editor.doc.children(root)[0])
+            .doc()
+            .expect_node(harness.state().editor.doc().children(root)[0])
             .text,
         "Child one"
     );
@@ -131,7 +131,7 @@ fn f2_edit_replaces_selected_text() {
     harness.run();
     harness.key_press(Key::F2);
     harness.run();
-    assert!(harness.state().editor.edit.is_some());
+    assert!(harness.state().editor.is_editing());
     type_text(&mut harness, "Renamed");
     harness.run();
     harness.key_press(Key::Enter);
@@ -140,8 +140,8 @@ fn f2_edit_replaces_selected_text() {
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text,
         "Renamed"
     );
@@ -163,13 +163,13 @@ fn escape_cancels_edit_and_canvas_shortcuts_ignore_editing_keys() {
     harness.run();
     harness.key_press(Key::Escape);
     harness.run();
-    assert!(harness.state().editor.edit.is_none());
+    assert!(!harness.state().editor.is_editing());
     let state = harness.state();
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text,
         "New Mindmap"
     );
@@ -195,8 +195,8 @@ fn color_dialog_palette_apply_and_cancel() {
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text_color,
         Some(Color::rgb(0xE5, 0x39, 0x35))
     );
@@ -216,8 +216,8 @@ fn color_dialog_palette_apply_and_cancel() {
     assert!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .background_color
             .is_none()
     );
@@ -253,8 +253,8 @@ fn color_dialog_invalid_hex_shows_error_and_disables_apply() {
     assert!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text_color
             .is_none()
     );
@@ -272,12 +272,12 @@ fn fold_toggle_space_and_status_zoom_controls() {
     let grand = state.editor.add_child(now).unwrap();
     state.editor.set_edit_text("Grandchild");
     state.editor.commit_edit(now);
-    state.editor.selection = child;
+    state.editor.select_node(child, 0);
     let mut harness = make_harness(state);
     harness.run();
     harness.key_press(Key::Space);
     harness.run();
-    assert!(harness.state().editor.doc.expect_node(child).folded);
+    assert!(harness.state().editor.doc().expect_node(child).folded);
     // Zoom in shortcut.
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Equals);
     harness.run();
@@ -314,7 +314,7 @@ fn unsaved_prompt_cancel_and_dont_save_buttons() {
     harness.get_by_label("Cancel").click();
     harness.run();
     assert!(harness.state().dialog.is_none());
-    assert_eq!(harness.state().editor.doc.node_count(), 2);
+    assert_eq!(harness.state().editor.doc().node_count(), 2);
     assert!(harness.state().editor.dirty());
 
     harness.state_mut().perform_action(Action::New, &ctx);
@@ -323,7 +323,7 @@ fn unsaved_prompt_cancel_and_dont_save_buttons() {
     harness.run();
     let state = harness.state();
     assert!(state.dialog.is_none());
-    assert_eq!(state.editor.doc.node_count(), 1);
+    assert_eq!(state.editor.doc().node_count(), 1);
     assert!(!state.editor.dirty());
     assert_eq!(state.window_title(), "Untitled — mind-my-business");
     assert!(
@@ -376,7 +376,7 @@ fn recovery_dialog_recover_and_discard() {
     state.editor.set_edit_text("Original");
     state.editor.commit_edit(now);
     assert_eq!(state.save_as_path(&path), SaveOutcome::Saved);
-    let mut recovered = state.editor.doc.clone();
+    let mut recovered = state.editor.doc().clone();
     let root = recovered.root_id();
     let child = recovered.children(root)[0];
     recovered.expect_node_mut(child).text = "Recovered".into();
@@ -390,12 +390,12 @@ fn recovery_dialog_recover_and_discard() {
     harness.run();
     let state = harness.state();
     assert!(state.editor.dirty());
-    let root = state.editor.doc.root_id();
+    let root = state.editor.doc().root_id();
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.children(root)[0])
+            .doc()
+            .expect_node(state.editor.doc().children(root)[0])
             .text,
         "Recovered"
     );
@@ -411,12 +411,12 @@ fn recovery_dialog_recover_and_discard() {
     assert!(!autosave.exists());
     let state = harness2.state();
     assert!(!state.editor.dirty());
-    let root = state.editor.doc.root_id();
+    let root = state.editor.doc().root_id();
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.children(root)[0])
+            .doc()
+            .expect_node(state.editor.doc().children(root)[0])
             .text,
         "Original"
     );
@@ -463,14 +463,14 @@ fn canvas_click_selects_node_and_click_fold_indicator_toggles() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = make_state(&dir);
     let now = state.now_ms();
-    let root = state.editor.doc.root_id();
+    let root = state.editor.doc().root_id();
     let a = state.editor.add_child(now).unwrap();
     state.editor.set_edit_text("A");
     state.editor.commit_edit(now);
     let _a1 = state.editor.add_child(now).unwrap();
     state.editor.set_edit_text("A1");
     state.editor.commit_edit(now);
-    state.editor.selection = root;
+    state.editor.select_node(root, 0);
     let mut harness = make_harness(state);
     harness.run();
     let canvas = harness.state().last_canvas_rect.expect("canvas rect");
@@ -481,7 +481,7 @@ fn canvas_click_selects_node_and_click_fold_indicator_toggles() {
     let click = Pos2::new(canvas.left() + sx as f32, canvas.top() + sy as f32);
     pointer_click(&mut harness, click, PointerButton::Primary);
     harness.run();
-    assert_eq!(harness.state().editor.selection, a);
+    assert_eq!(harness.state().editor.selected_id(), a);
 
     // Click fold indicator of A (it has a child).
     let (icx, icy) = harness
@@ -497,9 +497,9 @@ fn canvas_click_selects_node_and_click_fold_indicator_toggles() {
     let indicator_pos = Pos2::new(canvas.left() + isx as f32, canvas.top() + isy as f32);
     pointer_click(&mut harness, indicator_pos, PointerButton::Primary);
     harness.run();
-    assert!(harness.state().editor.doc.expect_node(a).folded);
+    assert!(harness.state().editor.doc().expect_node(a).folded);
     // Selection remains on A.
-    assert_eq!(harness.state().editor.selection, a);
+    assert_eq!(harness.state().editor.selected_id(), a);
 }
 
 #[test]
@@ -515,17 +515,17 @@ fn delete_and_undo_through_keyboard() {
     harness.key_press(Key::Enter);
     harness.run();
     let state = harness.state();
-    let root = state.editor.doc.root_id();
-    assert_eq!(state.editor.doc.children(root).len(), 1);
+    let root = state.editor.doc().root_id();
+    assert_eq!(state.editor.doc().children(root).len(), 1);
     // Selection is on the new child after commit.
     harness.key_press(Key::Delete);
     harness.run();
     let state = harness.state();
-    assert_eq!(state.editor.doc.children(root).len(), 0);
-    assert_eq!(state.editor.selection, root);
+    assert_eq!(state.editor.doc().children(root).len(), 0);
+    assert_eq!(state.editor.selected_id(), root);
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run();
-    assert_eq!(harness.state().editor.doc.children(root).len(), 1);
+    assert_eq!(harness.state().editor.doc().children(root).len(), 1);
 }
 
 #[test]
@@ -560,8 +560,8 @@ fn color_dialog_hex_typing_validation_and_apply() {
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text_color,
         Some(Color::rgb(0x1a, 0x2b, 0x3c))
     );
@@ -575,7 +575,7 @@ fn right_click_context_menu_adds_child() {
     let mut harness = make_harness(state);
     harness.run();
     let canvas = harness.state().last_canvas_rect.unwrap();
-    let root = harness.state().editor.doc.root_id();
+    let root = harness.state().editor.doc().root_id();
     let rect = harness.state().layout.rect(root).unwrap();
     let viewport = harness.state().editor.viewport.clone();
     let (sx, sy) = viewport.world_to_screen(rect.center_x() as f64, rect.center_y() as f64);
@@ -584,8 +584,8 @@ fn right_click_context_menu_adds_child() {
     harness.run();
     harness.get_by_label("Add Child Tab").click();
     harness.run();
-    assert!(harness.state().editor.edit.is_some());
-    assert_eq!(harness.state().editor.doc.children(root).len(), 1);
+    assert!(harness.state().editor.is_editing());
+    assert_eq!(harness.state().editor.doc().children(root).len(), 1);
 }
 
 #[test]
@@ -602,8 +602,8 @@ fn menu_file_new_works_for_clean_document() {
         harness
             .state()
             .editor
-            .doc
-            .expect_node(harness.state().editor.doc.root_id())
+            .doc()
+            .expect_node(harness.state().editor.doc().root_id())
             .text,
         "New Mindmap"
     );
@@ -631,7 +631,7 @@ fn unsaved_prompt_save_succeeds_for_path_backed_document() {
     harness.run();
     let state = harness.state();
     assert!(!state.editor.dirty());
-    assert_eq!(state.editor.doc.node_count(), 1);
+    assert_eq!(state.editor.doc().node_count(), 1);
     // File on disk contains both v1 and v2.
     let saved = fs::read_to_string(&path).unwrap();
     assert!(saved.contains("v1"));
@@ -645,7 +645,7 @@ fn double_click_node_enters_edit_mode_and_types() {
     let mut harness = make_harness(state);
     harness.run();
     let canvas = harness.state().last_canvas_rect.unwrap();
-    let root = harness.state().editor.doc.root_id();
+    let root = harness.state().editor.doc().root_id();
     let rect = harness.state().layout.rect(root).unwrap();
     let viewport = harness.state().editor.viewport.clone();
     let (sx, sy) = viewport.world_to_screen(rect.center_x() as f64, rect.center_y() as f64);
@@ -654,7 +654,7 @@ fn double_click_node_enters_edit_mode_and_types() {
     harness.run();
     pointer_click(&mut harness, pos, PointerButton::Primary);
     harness.run();
-    assert!(harness.state().editor.edit.is_some());
+    assert!(harness.state().editor.is_editing());
     type_text(&mut harness, "Edited");
     harness.run();
     harness.key_press(Key::Enter);
@@ -662,8 +662,8 @@ fn double_click_node_enters_edit_mode_and_types() {
     let state = harness.state();
     let text = &state
         .editor
-        .doc
-        .expect_node(state.editor.doc.root_id())
+        .doc()
+        .expect_node(state.editor.doc().root_id())
         .text;
     assert_ne!(text, "New Mindmap");
     assert!(
@@ -683,7 +683,7 @@ fn high_dpi_scale_still_hits_nodes() {
         .build_ui_state(|ui, state: &mut AppState| state.show(ui), state);
     harness.run();
     let canvas = harness.state().last_canvas_rect.unwrap();
-    let root = harness.state().editor.doc.root_id();
+    let root = harness.state().editor.doc().root_id();
     let rect = harness.state().layout.rect(root).unwrap();
     let viewport = harness.state().editor.viewport.clone();
     let (sx, sy) = viewport.world_to_screen(rect.center_x() as f64, rect.center_y() as f64);
@@ -703,7 +703,7 @@ fn high_dpi_scale_still_hits_nodes() {
     let pos2 = Pos2::new(canvas2.left() + sx2 as f32, canvas2.top() + sy2 as f32);
     pointer_click(&mut harness, pos2, PointerButton::Primary);
     harness.run();
-    assert_eq!(harness.state().editor.selection, child);
+    assert_eq!(harness.state().editor.selected_id(), child);
     let _ = pos;
 }
 
@@ -720,7 +720,7 @@ fn shift_enter_inserts_newline_and_plain_enter_commits() {
     harness.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
     harness.run();
     assert!(
-        harness.state().editor.edit.is_some(),
+        harness.state().editor.is_editing(),
         "Shift+Enter must not commit"
     );
     type_text(&mut harness, "Line 2");
@@ -728,12 +728,12 @@ fn shift_enter_inserts_newline_and_plain_enter_commits() {
     harness.key_press(Key::Enter);
     harness.run();
     let state = harness.state();
-    assert!(state.editor.edit.is_none());
+    assert!(!state.editor.is_editing());
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text,
         "Line 1\nLine 2"
     );
@@ -753,13 +753,13 @@ fn tab_commits_edit_without_creating_child() {
     harness.key_press(Key::Tab);
     harness.run();
     let state = harness.state();
-    assert!(state.editor.edit.is_none());
-    assert_eq!(state.editor.doc.node_count(), 1);
+    assert!(!state.editor.is_editing());
+    assert_eq!(state.editor.doc().node_count(), 1);
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text,
         "Committed by tab"
     );
@@ -770,25 +770,25 @@ fn canvas_escape_selects_root_and_arrows_navigate() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = make_state(&dir);
     let now = state.now_ms();
-    let root = state.editor.doc.root_id();
+    let root = state.editor.doc().root_id();
     let child = state.editor.add_child(now).unwrap();
     state.editor.set_edit_text("Child");
     state.editor.commit_edit(now);
-    state.editor.selection = root;
+    state.editor.select_node(root, 0);
     let mut harness = make_harness(state);
     harness.run();
     // Right arrow moves from root to its right-side child.
     harness.key_press(Key::ArrowRight);
     harness.run();
-    assert_eq!(harness.state().editor.selection, child);
+    assert_eq!(harness.state().editor.selected_id(), child);
     // Escape returns to root.
     harness.key_press(Key::Escape);
     harness.run();
-    assert_eq!(harness.state().editor.selection, root);
+    assert_eq!(harness.state().editor.selected_id(), root);
     // Left from a left-side node moves toward parent; left from root with no left node stays.
     harness.key_press(Key::ArrowLeft);
     harness.run();
-    assert_eq!(harness.state().editor.selection, root);
+    assert_eq!(harness.state().editor.selected_id(), root);
 }
 
 #[test]
@@ -804,12 +804,9 @@ fn undo_shortcut_inside_editor_does_not_undo_document() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run();
     let state = harness.state();
-    assert!(
-        state.editor.edit.is_some(),
-        "edit session should stay active"
-    );
+    assert!(state.editor.is_editing(), "edit session should stay active");
     assert_eq!(
-        state.editor.doc.node_count(),
+        state.editor.doc().node_count(),
         2,
         "new node must not be undone"
     );
@@ -932,7 +929,7 @@ fn enter_during_ime_event_does_not_commit_node_edit() {
     harness.run();
     harness.key_press(Key::F2);
     harness.run();
-    assert!(harness.state().editor.edit.is_some());
+    assert!(harness.state().editor.is_editing());
     harness
         .input_mut()
         .events
@@ -943,7 +940,7 @@ fn enter_during_ime_event_does_not_commit_node_edit() {
     harness.key_press(Key::Enter);
     harness.run();
     assert!(
-        harness.state().editor.edit.is_some(),
+        harness.state().editor.is_editing(),
         "Enter with an IME event in the frame must not commit the node edit"
     );
 }
@@ -964,49 +961,49 @@ fn toolbar_buttons_create_edit_and_delete_nodes() {
     // Add Child button creates and edits a new child.
     harness.get_by_label("Add Child").click();
     harness.run();
-    assert!(harness.state().editor.edit.is_some());
+    assert!(harness.state().editor.is_editing());
     type_text(&mut harness, "Child from toolbar");
     harness.run();
     harness.key_press(Key::Enter);
     harness.run();
-    let root = harness.state().editor.doc.root_id();
-    assert_eq!(harness.state().editor.doc.children(root).len(), 1);
-    let child = harness.state().editor.doc.children(root)[0];
+    let root = harness.state().editor.doc().root_id();
+    assert_eq!(harness.state().editor.doc().children(root).len(), 1);
+    let child = harness.state().editor.doc().children(root)[0];
     assert_eq!(
-        harness.state().editor.doc.expect_node(child).text,
+        harness.state().editor.doc().expect_node(child).text,
         "Child from toolbar"
     );
     // Add Sibling button adds another node after the selected child.
     harness.get_by_label("Add Sibling").click();
     harness.run();
-    assert!(harness.state().editor.edit.is_some());
+    assert!(harness.state().editor.is_editing());
     type_text(&mut harness, "Sibling from toolbar");
     harness.run();
     harness.key_press(Key::Enter);
     harness.run();
-    assert_eq!(harness.state().editor.doc.children(root).len(), 2);
-    let sibling = harness.state().editor.doc.children(root)[1];
+    assert_eq!(harness.state().editor.doc().children(root).len(), 2);
+    let sibling = harness.state().editor.doc().children(root)[1];
     assert_eq!(
-        harness.state().editor.doc.expect_node(sibling).text,
+        harness.state().editor.doc().expect_node(sibling).text,
         "Sibling from toolbar"
     );
     // Edit Node button edits the selected node (select all is active, so typing replaces).
     harness.get_by_label("Edit Node").click();
     harness.run();
-    assert!(harness.state().editor.edit.is_some());
+    assert!(harness.state().editor.is_editing());
     type_text(&mut harness, "Edited via toolbar");
     harness.run();
     harness.key_press(Key::Enter);
     harness.run();
     assert_eq!(
-        harness.state().editor.doc.expect_node(sibling).text,
+        harness.state().editor.doc().expect_node(sibling).text,
         "Edited via toolbar"
     );
     // Delete Node removes the selected subtree and selects the parent.
     harness.get_by_label("Delete Node").click();
     harness.run();
-    assert_eq!(harness.state().editor.doc.children(root).len(), 1);
-    assert_eq!(harness.state().editor.selection, root);
+    assert_eq!(harness.state().editor.doc().children(root).len(), 1);
+    assert_eq!(harness.state().editor.selected_id(), root);
     assert!(
         harness
             .get_by_label("Delete Node")
@@ -1016,7 +1013,7 @@ fn toolbar_buttons_create_edit_and_delete_nodes() {
     // Undo restores the deleted node.
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run();
-    assert_eq!(harness.state().editor.doc.children(root).len(), 2);
+    assert_eq!(harness.state().editor.doc().children(root).len(), 2);
 }
 
 #[test]
@@ -1024,18 +1021,18 @@ fn up_and_down_arrows_move_to_visually_above_and_below_nodes() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = make_state(&dir);
     let now = state.now_ms();
-    let root = state.editor.doc.root_id();
+    let root = state.editor.doc().root_id();
     let mut children = Vec::new();
     for name in ["Top", "Middle", "Bottom"] {
         let id = state.editor.add_child(now).unwrap();
         state.editor.set_edit_text(name);
         state.editor.commit_edit(now);
-        state.editor.doc.expect_node_mut(id).side = Side::Right;
+        assert!(state.editor.set_branch_side(id, Side::Right));
         children.push(id);
-        state.editor.selection = root;
+        state.editor.select_node(root, 0);
     }
     let (top, middle, bottom) = (children[0], children[1], children[2]);
-    state.editor.selection = middle;
+    state.editor.select_node(middle, 0);
     let mut harness = make_harness(state);
     harness.run();
     let y_of = |harness: &Harness<'_, AppState>, id: mindmap_model::NodeId| -> f32 {
@@ -1057,15 +1054,15 @@ fn up_and_down_arrows_move_to_visually_above_and_below_nodes() {
 
     harness.key_press(Key::ArrowUp);
     harness.run();
-    assert_eq!(harness.state().editor.selection, top);
+    assert_eq!(harness.state().editor.selected_id(), top);
     assert!(y_of(&harness, top) < y_middle, "Up must decrease screen y");
 
     harness.key_press(Key::ArrowDown);
     harness.run();
-    assert_eq!(harness.state().editor.selection, middle);
+    assert_eq!(harness.state().editor.selected_id(), middle);
     harness.key_press(Key::ArrowDown);
     harness.run();
-    assert_eq!(harness.state().editor.selection, bottom);
+    assert_eq!(harness.state().editor.selected_id(), bottom);
     assert!(
         y_of(&harness, bottom) > y_middle,
         "Down must increase screen y"
@@ -1077,7 +1074,7 @@ fn up_and_down_arrows_move_to_visually_above_and_below_nodes() {
     harness.run();
     harness.key_press(Key::ArrowUp);
     harness.run();
-    assert_eq!(harness.state().editor.selection, top);
+    assert_eq!(harness.state().editor.selected_id(), top);
 
     // At the bottommost node there is nothing below, so Down stays put.
     let now = harness.state().now_ms();
@@ -1085,7 +1082,7 @@ fn up_and_down_arrows_move_to_visually_above_and_below_nodes() {
     harness.run();
     harness.key_press(Key::ArrowDown);
     harness.run();
-    assert_eq!(harness.state().editor.selection, bottom);
+    assert_eq!(harness.state().editor.selected_id(), bottom);
 }
 
 #[test]
@@ -1096,30 +1093,30 @@ fn up_arrow_from_child_goes_to_sibling_above_and_child_above_at_all_zooms() {
     let branch = state.editor.add_child(now).unwrap();
     state.editor.set_edit_text("Branch");
     state.editor.commit_edit(now);
-    state.editor.doc.expect_node_mut(branch).side = Side::Right;
-    state.editor.selection = branch;
+    assert!(state.editor.set_branch_side(branch, Side::Right));
+    state.editor.select_node(branch, 0);
     let mut kids = Vec::new();
     for name in ["Kid 1", "Kid 2", "Kid 3"] {
         let id = state.editor.add_child(now).unwrap();
         state.editor.set_edit_text(name);
         state.editor.commit_edit(now);
         kids.push(id);
-        state.editor.selection = branch;
+        state.editor.select_node(branch, 0);
     }
-    state.editor.selection = kids[2];
+    state.editor.select_node(kids[2], 0);
     let mut harness = make_harness(state);
     harness.run();
     // Kid 3 -> Up -> Kid 2 -> Up -> Kid 1.
     harness.key_press(Key::ArrowUp);
     harness.run();
-    assert_eq!(harness.state().editor.selection, kids[1]);
+    assert_eq!(harness.state().editor.selected_id(), kids[1]);
     harness.key_press(Key::ArrowUp);
     harness.run();
-    assert_eq!(harness.state().editor.selection, kids[0]);
+    assert_eq!(harness.state().editor.selected_id(), kids[0]);
     // Zoom out and verify Up still moves to a smaller screen y.
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Minus);
     harness.run();
-    harness.state_mut().editor.selection = kids[2];
+    harness.state_mut().editor.select_node(kids[2], 0);
     harness.run();
     let before = {
         let r = harness.state().layout.rect(kids[2]).unwrap();
@@ -1132,7 +1129,7 @@ fn up_arrow_from_child_goes_to_sibling_above_and_child_above_at_all_zooms() {
     };
     harness.key_press(Key::ArrowUp);
     harness.run();
-    assert_eq!(harness.state().editor.selection, kids[1]);
+    assert_eq!(harness.state().editor.selected_id(), kids[1]);
     let after = {
         let r = harness.state().layout.rect(kids[1]).unwrap();
         harness
@@ -1164,50 +1161,50 @@ fn toolbar_click_does_not_leave_focus_to_block_canvas_shortcuts() {
     harness.run();
     harness.key_press(Key::Enter);
     harness.run();
-    let root = harness.state().editor.doc.root_id();
-    let parent = harness.state().editor.doc.children(root)[0];
+    let root = harness.state().editor.doc().root_id();
+    let parent = harness.state().editor.doc().children(root)[0];
     // Select the parent and use Space: it must fold, not re-trigger a toolbar button.
     let now = harness.state().now_ms();
     harness.state_mut().editor.select_node(parent, now);
     harness.run();
     harness.key_press(Key::Space);
     harness.run();
-    assert!(harness.state().editor.doc.expect_node(parent).folded);
-    assert_eq!(harness.state().editor.doc.children(root).len(), 1);
-    assert_eq!(harness.state().editor.doc.children(parent).len(), 1);
+    assert!(harness.state().editor.doc().expect_node(parent).folded);
+    assert_eq!(harness.state().editor.doc().children(root).len(), 1);
+    assert_eq!(harness.state().editor.doc().children(parent).len(), 1);
     // Undo/Redo shortcuts still work immediately after clicking toolbar buttons.
     harness.get_by_label("Delete Node").click();
     harness.run();
-    assert!(harness.state().editor.doc.children(root).is_empty());
+    assert!(harness.state().editor.doc().children(root).is_empty());
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run();
-    assert_eq!(harness.state().editor.doc.children(root).len(), 1);
+    assert_eq!(harness.state().editor.doc().children(root).len(), 1);
 }
 
 #[test]
 fn navigation_up_down_selects_closest_visible_node() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = make_state(&dir);
-    let root = state.editor.doc.root_id();
+    let root = state.editor.doc().root_id();
     let add = |state: &mut AppState,
                parent: mindmap_model::NodeId,
                text: &str|
      -> mindmap_model::NodeId {
         let n = state.now_ms();
-        state.editor.selection = parent;
+        state.editor.select_node(parent, 0);
         let id = state.editor.add_child(n).unwrap();
         state.editor.set_edit_text(text);
         state.editor.commit_edit(n);
         id
     };
     let a = add(&mut state, root, "A");
-    state.editor.doc.expect_node_mut(a).side = Side::Right;
+    assert!(state.editor.set_branch_side(a, Side::Right));
     let a1 = add(&mut state, a, "A1");
     let a2 = add(&mut state, a, "A2");
     let b = add(&mut state, root, "B");
-    state.editor.doc.expect_node_mut(b).side = Side::Left;
+    assert!(state.editor.set_branch_side(b, Side::Left));
     let b1 = add(&mut state, b, "B1");
-    state.editor.selection = root;
+    state.editor.select_node(root, 0);
     let mut harness = make_harness(state);
     harness.run();
 
@@ -1225,7 +1222,7 @@ fn navigation_up_down_selects_closest_visible_node() {
     let y_root = screen_y(&harness, root);
     harness.key_press(Key::ArrowUp);
     harness.run();
-    assert_eq!(harness.state().editor.selection, a1);
+    assert_eq!(harness.state().editor.selected_id(), a1);
     assert!(screen_y(&harness, a1) < y_root);
 
     // Down from root picks the closest node below it (A2).
@@ -1234,7 +1231,7 @@ fn navigation_up_down_selects_closest_visible_node() {
     harness.run();
     harness.key_press(Key::ArrowDown);
     harness.run();
-    assert_eq!(harness.state().editor.selection, a2);
+    assert_eq!(harness.state().editor.selected_id(), a2);
     assert!(screen_y(&harness, a2) > y_root);
 
     // From any node, Up/Down pick the geometrically closest node in that direction.
@@ -1244,7 +1241,7 @@ fn navigation_up_down_selects_closest_visible_node() {
     let y_a2 = screen_y(&harness, a2);
     harness.key_press(Key::ArrowUp);
     harness.run();
-    assert_eq!(harness.state().editor.selection, a1);
+    assert_eq!(harness.state().editor.selected_id(), a1);
     assert!(screen_y(&harness, a1) < y_a2);
 
     // Horizontal navigation remains tree-aware and side-aware.
@@ -1253,22 +1250,22 @@ fn navigation_up_down_selects_closest_visible_node() {
     harness.run();
     harness.key_press(Key::ArrowRight);
     harness.run();
-    assert_eq!(harness.state().editor.selection, a);
+    assert_eq!(harness.state().editor.selected_id(), a);
     harness.key_press(Key::ArrowRight);
     harness.run();
-    assert_eq!(harness.state().editor.selection, a1);
+    assert_eq!(harness.state().editor.selected_id(), a1);
     harness.key_press(Key::ArrowLeft);
     harness.run();
-    assert_eq!(harness.state().editor.selection, a);
+    assert_eq!(harness.state().editor.selected_id(), a);
     harness.key_press(Key::ArrowLeft);
     harness.run();
-    assert_eq!(harness.state().editor.selection, root);
+    assert_eq!(harness.state().editor.selected_id(), root);
     harness.key_press(Key::ArrowLeft);
     harness.run();
-    assert_eq!(harness.state().editor.selection, b);
+    assert_eq!(harness.state().editor.selected_id(), b);
     harness.key_press(Key::ArrowLeft);
     harness.run();
-    assert_eq!(harness.state().editor.selection, b1);
+    assert_eq!(harness.state().editor.selected_id(), b1);
 }
 
 #[test]
@@ -1303,7 +1300,7 @@ fn folded_state_from_file_is_respected_on_open_and_preserved_on_save() {
     let by_text = |text: &str| -> mindmap_model::NodeId {
         state
             .editor
-            .doc
+            .doc()
             .iter()
             .find(|(_, n)| n.text == text)
             .map(|(id, _)| id)
@@ -1315,8 +1312,8 @@ fn folded_state_from_file_is_respected_on_open_and_preserved_on_save() {
     let hidden_c = by_text("Hidden C");
     let open_branch = by_text("Open branch");
     let visible_child = by_text("Visible child");
-    assert!(state.editor.doc.expect_node(closed).folded);
-    assert!(!state.editor.doc.expect_node(open_branch).folded);
+    assert!(state.editor.doc().expect_node(closed).folded);
+    assert!(!state.editor.doc().expect_node(open_branch).folded);
     let visible = &state.layout.visible;
     assert!(visible.contains(&closed));
     assert!(visible.contains(&open_branch));
@@ -1351,7 +1348,7 @@ fn folded_state_from_file_is_respected_on_open_and_preserved_on_save() {
     let by_text2 = |text: &str| -> mindmap_model::NodeId {
         state2
             .editor
-            .doc
+            .doc()
             .iter()
             .find(|(_, n)| n.text == text)
             .map(|(id, _)| id)
@@ -1360,8 +1357,8 @@ fn folded_state_from_file_is_respected_on_open_and_preserved_on_save() {
     let closed2 = by_text2("Closed branch");
     let open2 = by_text2("Open branch");
     let child2 = by_text2("Visible child");
-    assert!(state2.editor.doc.expect_node(closed2).folded);
-    assert!(!state2.editor.doc.expect_node(open2).folded);
+    assert!(state2.editor.doc().expect_node(closed2).folded);
+    assert!(!state2.editor.doc().expect_node(open2).folded);
     let visible2 = &state2.layout.visible;
     assert!(visible2.contains(&closed2));
     assert!(visible2.contains(&open2));
@@ -1380,29 +1377,32 @@ fn vertical_navigation_never_selects_ancestor_branch() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = make_state(&dir);
     let now = state.now_ms();
-    let root = state.editor.doc.root_id();
-    state.editor.doc.expect_node_mut(root).text = "Root".into();
-    state.editor.selection = root;
+    let root = state.editor.doc().root_id();
+    state.editor.select_node(root, now);
+    assert!(state.editor.begin_edit());
+    state.editor.set_edit_text("Root");
+    state.editor.commit_edit(now);
+    state.editor.select_node(root, 0);
     let top = state.editor.add_child(now).unwrap();
     state.editor.set_edit_text("Short");
     state.editor.commit_edit(now);
-    state.editor.doc.expect_node_mut(top).side = Side::Right;
-    state.editor.selection = root;
+    assert!(state.editor.set_branch_side(top, Side::Right));
+    state.editor.select_node(root, 0);
     let wide = state.editor.add_child(now).unwrap();
     state
         .editor
         .set_edit_text("A very wide lower branch label with text");
     state.editor.commit_edit(now);
-    state.editor.doc.expect_node_mut(wide).side = Side::Right;
+    assert!(state.editor.set_branch_side(wide, Side::Right));
     let mut kids = Vec::new();
     for name in ["Wide child 1", "Wide child 2", "Wide child 3"] {
-        state.editor.selection = wide;
+        state.editor.select_node(wide, 0);
         let id = state.editor.add_child(now).unwrap();
         state.editor.set_edit_text(name);
         state.editor.commit_edit(now);
         kids.push(id);
     }
-    state.editor.selection = top;
+    state.editor.select_node(top, 0);
     let mut harness = make_harness(state);
     harness.run();
 
@@ -1420,7 +1420,7 @@ fn vertical_navigation_never_selects_ancestor_branch() {
     // Down from the top branch must go to a node in the lower branch, never root/ancestor.
     harness.key_press(Key::ArrowDown);
     harness.run();
-    let selected = harness.state().editor.selection;
+    let selected = harness.state().editor.selected_id();
     assert_ne!(selected, root);
     assert_ne!(selected, top);
     assert!(
@@ -1436,7 +1436,7 @@ fn vertical_navigation_never_selects_ancestor_branch() {
         harness.run();
         harness.key_press(Key::ArrowUp);
         harness.run();
-        let up = harness.state().editor.selection;
+        let up = harness.state().editor.selected_id();
         assert_ne!(
             up, root,
             "Up from {start:?} must never select the root/ancestor"
@@ -1449,34 +1449,34 @@ fn vertical_navigation_never_selects_ancestor_branch() {
 fn vertical_navigation_prefers_next_branch_over_own_children() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = make_state(&dir);
-    let root = state.editor.doc.root_id();
+    let root = state.editor.doc().root_id();
     let add = |state: &mut AppState,
                parent: mindmap_model::NodeId,
                text: &str|
      -> mindmap_model::NodeId {
         let n = state.now_ms();
-        state.editor.selection = parent;
+        state.editor.select_node(parent, 0);
         let id = state.editor.add_child(n).unwrap();
         state.editor.set_edit_text(text);
         state.editor.commit_edit(n);
         id
     };
     let a = add(&mut state, root, "Branch A");
-    state.editor.doc.expect_node_mut(a).side = Side::Right;
+    assert!(state.editor.set_branch_side(a, Side::Right));
     let a1 = add(&mut state, a, "A1");
     let a2 = add(&mut state, a, "A2");
     let b = add(&mut state, root, "Branch B");
-    state.editor.doc.expect_node_mut(b).side = Side::Right;
+    assert!(state.editor.set_branch_side(b, Side::Right));
     let b1 = add(&mut state, b, "B1");
     let b2 = add(&mut state, b, "B2");
-    state.editor.selection = a;
+    state.editor.select_node(a, 0);
     let mut harness = make_harness(state);
     harness.run();
 
     // Down from branch A must enter branch B, not descend into A2 or select root.
     harness.key_press(Key::ArrowDown);
     harness.run();
-    let down = harness.state().editor.selection;
+    let down = harness.state().editor.selected_id();
     assert!(
         down == b || down == b1 || down == b2,
         "Down from A must land in branch B, got {down:?}"
@@ -1491,7 +1491,7 @@ fn vertical_navigation_prefers_next_branch_over_own_children() {
     harness.run();
     harness.key_press(Key::ArrowUp);
     harness.run();
-    let up = harness.state().editor.selection;
+    let up = harness.state().editor.selected_id();
     assert!(
         up == a || up == a1 || up == a2,
         "Up from B must land in branch A, got {up:?}"
@@ -1506,7 +1506,7 @@ fn vertical_navigation_prefers_next_branch_over_own_children() {
     harness.run();
     harness.key_press(Key::ArrowDown);
     harness.run();
-    let fallback = harness.state().editor.selection;
+    let fallback = harness.state().editor.selected_id();
     assert!(
         fallback == b1 || fallback == b2,
         "Without a next branch, Down may descend into B's children, got {fallback:?}"
@@ -1517,64 +1517,64 @@ fn vertical_navigation_prefers_next_branch_over_own_children() {
 fn left_left_right_right_returns_to_starting_position() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = make_state(&dir);
-    let root = state.editor.doc.root_id();
+    let root = state.editor.doc().root_id();
     let add = |state: &mut AppState,
                parent: mindmap_model::NodeId,
                text: &str|
      -> mindmap_model::NodeId {
         let n = state.now_ms();
-        state.editor.selection = parent;
+        state.editor.select_node(parent, 0);
         let id = state.editor.add_child(n).unwrap();
         state.editor.set_edit_text(text);
         state.editor.commit_edit(n);
         id
     };
     let a = add(&mut state, root, "A");
-    state.editor.doc.expect_node_mut(a).side = Side::Right;
+    assert!(state.editor.set_branch_side(a, Side::Right));
     let a1 = add(&mut state, a, "A1");
     let a2 = add(&mut state, a, "A2");
-    state.editor.selection = a2;
+    state.editor.select_node(a2, 0);
     let mut harness = make_harness(state);
     harness.run();
 
     harness.key_press(Key::ArrowLeft);
     harness.run();
-    assert_eq!(harness.state().editor.selection, a);
+    assert_eq!(harness.state().editor.selected_id(), a);
     harness.key_press(Key::ArrowLeft);
     harness.run();
-    assert_eq!(harness.state().editor.selection, root);
+    assert_eq!(harness.state().editor.selected_id(), root);
     harness.key_press(Key::ArrowRight);
     harness.run();
-    assert_eq!(harness.state().editor.selection, a);
+    assert_eq!(harness.state().editor.selected_id(), a);
     harness.key_press(Key::ArrowRight);
     harness.run();
-    assert_eq!(harness.state().editor.selection, a2);
-    assert_ne!(harness.state().editor.selection, a1);
+    assert_eq!(harness.state().editor.selected_id(), a2);
+    assert_ne!(harness.state().editor.selected_id(), a1);
 }
 
 #[test]
 fn flow_over_main_node_returns_to_same_left_node() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = make_state(&dir);
-    let root = state.editor.doc.root_id();
+    let root = state.editor.doc().root_id();
     let add = |state: &mut AppState,
                parent: mindmap_model::NodeId,
                text: &str|
      -> mindmap_model::NodeId {
         let n = state.now_ms();
-        state.editor.selection = parent;
+        state.editor.select_node(parent, 0);
         let id = state.editor.add_child(n).unwrap();
         state.editor.set_edit_text(text);
         state.editor.commit_edit(n);
         id
     };
     let l1 = add(&mut state, root, "L1");
-    state.editor.doc.expect_node_mut(l1).side = Side::Left;
+    assert!(state.editor.set_branch_side(l1, Side::Left));
     let l2 = add(&mut state, root, "L2");
-    state.editor.doc.expect_node_mut(l2).side = Side::Left;
+    assert!(state.editor.set_branch_side(l2, Side::Left));
     let r = add(&mut state, root, "R");
-    state.editor.doc.expect_node_mut(r).side = Side::Right;
-    state.editor.selection = l2;
+    assert!(state.editor.set_branch_side(r, Side::Right));
+    state.editor.select_node(l2, 0);
     let mut harness = make_harness(state);
     harness.run();
 
@@ -1582,29 +1582,36 @@ fn flow_over_main_node_returns_to_same_left_node() {
     // to parent, then left again -> back at L2 (not L1).
     harness.key_press(Key::ArrowRight);
     harness.run();
-    assert_eq!(harness.state().editor.selection, root);
+    assert_eq!(harness.state().editor.selected_id(), root);
     harness.key_press(Key::ArrowRight);
     harness.run();
-    assert_eq!(harness.state().editor.selection, r);
+    assert_eq!(harness.state().editor.selected_id(), r);
     harness.key_press(Key::ArrowLeft);
     harness.run();
-    assert_eq!(harness.state().editor.selection, root);
+    assert_eq!(harness.state().editor.selected_id(), root);
     harness.key_press(Key::ArrowLeft);
     harness.run();
-    assert_eq!(harness.state().editor.selection, l2);
-    assert_ne!(harness.state().editor.selection, l1);
+    assert_eq!(harness.state().editor.selected_id(), l2);
+    assert_ne!(harness.state().editor.selected_id(), l1);
 }
 
 #[test]
 fn arrow_navigation_respects_indentation_level_constraints() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = make_state(&dir);
-    let root = state.editor.doc.root_id();
-    let l1 = state.editor.doc.insert_new_node(root, None, "L1".into(), 0);
-    state.editor.doc.expect_node_mut(l1).side = Side::Left;
-    let l2 = state.editor.doc.insert_new_node(l1, None, "L2".into(), 0);
-    let l3 = state.editor.doc.insert_new_node(l2, None, "L3".into(), 0);
-    state.editor.selection = l3;
+    let root = state.editor.doc().root_id();
+    let add_child = |state: &mut AppState, parent, text: &str| {
+        state.editor.select_node(parent, 0);
+        let id = state.editor.add_child(0).unwrap();
+        state.editor.set_edit_text(text);
+        state.editor.commit_edit(0);
+        id
+    };
+    let l1 = add_child(&mut state, root, "L1");
+    assert!(state.editor.set_branch_side(l1, Side::Left));
+    let l2 = add_child(&mut state, l1, "L2");
+    let l3 = add_child(&mut state, l2, "L3");
+    state.editor.select_node(l3, 0);
     let mut harness = make_harness(state);
     harness.run();
 
@@ -1612,16 +1619,16 @@ fn arrow_navigation_respects_indentation_level_constraints() {
         let before = harness
             .state()
             .editor
-            .doc
-            .depth(harness.state().editor.selection);
+            .doc()
+            .depth(harness.state().editor.selected_id());
         harness.key_press(Key::ArrowRight);
         harness.run();
         let after = harness
             .state()
             .editor
-            .doc
-            .depth(harness.state().editor.selection);
-        assert_eq!(harness.state().editor.selection, expected);
+            .doc()
+            .depth(harness.state().editor.selected_id());
+        assert_eq!(harness.state().editor.selected_id(), expected);
         assert_eq!(
             (after as i32 - before as i32).abs(),
             1,
@@ -1632,16 +1639,16 @@ fn arrow_navigation_respects_indentation_level_constraints() {
         let before = harness
             .state()
             .editor
-            .doc
-            .depth(harness.state().editor.selection);
+            .doc()
+            .depth(harness.state().editor.selected_id());
         harness.key_press(Key::ArrowLeft);
         harness.run();
         let after = harness
             .state()
             .editor
-            .doc
-            .depth(harness.state().editor.selection);
-        assert_eq!(harness.state().editor.selection, expected);
+            .doc()
+            .depth(harness.state().editor.selected_id());
+        assert_eq!(harness.state().editor.selected_id(), expected);
         assert_eq!(
             (after as i32 - before as i32).abs(),
             1,

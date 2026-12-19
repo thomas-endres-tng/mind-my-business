@@ -1,0 +1,23 @@
+[package]
+name = "mindmap-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+mindmap-format = { path = "../crates/mindmap-format" }
+
+[[bin]]
+name = "parse_map"
+path = "fuzz_targets/parse_map.rs"
+test = false
+doc = false
+bench = false
+
+# Not part of the main workspace: built with cargo-fuzz on nightly.
+[workspace]

@@ -1,4 +1,17 @@
-use super::*;
+use std::path::PathBuf;
+
+use eframe::egui::{
+    self, Color32, Id, Key, Modifiers, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2 as EguiVec2,
+};
+
+use super::{
+    APPLICATION_NAME, AppState, ColorDialogState, ColorTarget, ConflictChoice, ConflictState,
+    Dialog, ErrorDialogState, PathEntryState, PathMode, PendingAction, RecoveryChoice,
+    RecoveryState, SaveOutcome, UnsavedChoice,
+};
+use crate::canvas::{SELECTION_BLUE, to_color32};
+use crate::palette::{SWATCHES, color_to_hex, parse_hex_color, readable_text_color};
+
 use crate::app::files::read_and_parse;
 
 impl AppState {
@@ -564,6 +577,5 @@ impl AppState {
                 self.save_to_path_direct(&path);
             }
         }
-        let _ = ctx;
     }
 }

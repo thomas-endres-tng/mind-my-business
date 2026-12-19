@@ -1,3 +1,5 @@
 [toolchain]
-channel = "stable"
+# Pinned for reproducible builds and CI; bump deliberately. The MSRV (1.96) is
+# declared in Cargo.toml and checked separately in CI.
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]

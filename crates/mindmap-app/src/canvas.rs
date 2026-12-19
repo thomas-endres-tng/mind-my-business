@@ -143,7 +143,7 @@ pub fn paint_map(painter: &Painter, canvas_rect: Rect, origin: Pos2, params: &Pa
     // Fold indicators.
     for &id in &params.layout.visible {
         let node = params.doc.expect_node(id);
-        if node.children.is_empty() {
+        if node.children().is_empty() {
             continue;
         }
         let Some(rect) = params.layout.rect(id) else {

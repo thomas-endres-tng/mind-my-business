@@ -1,8 +1,11 @@
-use super::*;
+use eframe::egui::{self, Key, Modifiers};
+use mindmap_editor::Direction;
+
+use super::{Action, AppState};
 
 impl AppState {
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.modal_open() || self.editor.edit.is_some() || ctx.any_popup_open() {
+        if self.modal_open() || self.editor.is_editing() || ctx.any_popup_open() {
             if ctx.input(|i| !i.key_down(Key::Space)) {
                 self.space_used_for_drag = false;
             }

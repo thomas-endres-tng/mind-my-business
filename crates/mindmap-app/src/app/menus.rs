@@ -1,4 +1,6 @@
-use super::*;
+use eframe::egui::{self, Ui};
+
+use super::{Action, AppState, ColorTarget, STATUS_DURATION, icons};
 
 impl AppState {
     pub(super) fn shortcut_label(short: &str) -> String {
@@ -43,7 +45,7 @@ impl AppState {
     }
 
     pub(super) fn toolbar_ui(&mut self, ui: &mut Ui) {
-        let edit_disabled = self.editor.edit.is_some();
+        let edit_disabled = self.editor.is_editing();
         ui.horizontal(|ui| {
             let add_child = ui
                 .add_enabled(
@@ -187,7 +189,7 @@ impl AppState {
             self.queue(Action::Redo);
         }
         ui.separator();
-        let edit_disabled = self.editor.edit.is_some();
+        let edit_disabled = self.editor.is_editing();
         if Self::menu_button_item(ui, "Add Child", Some("Tab".into()), !edit_disabled) {
             self.queue(Action::AddChild);
         }
@@ -252,7 +254,7 @@ impl AppState {
             self.queue(Action::Demote);
         }
         ui.separator();
-        let root_selected = self.editor.selection == self.editor.doc.root_id();
+        let root_selected = self.editor.selected_id() == self.editor.doc().root_id();
         if Self::menu_button_item(ui, "Node Text Color…", None, !edit_disabled) {
             self.queue(Action::ColorDialog(ColorTarget::Text));
         }
@@ -313,14 +315,14 @@ impl AppState {
             ui,
             "Unfold and Select First Child",
             Some("Shift+Space".into()),
-            !self.editor.edit.is_some(),
+            !self.editor.is_editing(),
         ) {
             self.queue(Action::UnfoldFirstChild);
         }
-        if Self::menu_button_item(ui, "Fold All", None, self.editor.edit.is_none()) {
+        if Self::menu_button_item(ui, "Fold All", None, !self.editor.is_editing()) {
             self.queue(Action::FoldAll);
         }
-        if Self::menu_button_item(ui, "Unfold All", None, self.editor.edit.is_none()) {
+        if Self::menu_button_item(ui, "Unfold All", None, !self.editor.is_editing()) {
             self.queue(Action::UnfoldAll);
         }
         ui.separator();
@@ -330,8 +332,8 @@ impl AppState {
     }
 
     pub(super) fn context_menu_ui(&mut self, ui: &mut Ui) {
-        let edit_disabled = self.editor.edit.is_some();
-        let root_selected = self.editor.selection == self.editor.doc.root_id();
+        let edit_disabled = self.editor.is_editing();
+        let root_selected = self.editor.selected_id() == self.editor.doc().root_id();
         if Self::menu_button_item(ui, "Add Child", Some("Tab".into()), !edit_disabled) {
             self.queue(Action::AddChild);
         }
@@ -407,7 +409,7 @@ impl AppState {
                 zoom_button.surrender_focus();
                 self.queue(Action::ActualSize);
             }
-            if self.editor.read_only {
+            if self.read_only {
                 ui.separator();
                 ui.label("Read-only");
             }

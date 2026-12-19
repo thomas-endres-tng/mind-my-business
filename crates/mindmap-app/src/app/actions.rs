@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    Action, AppState, ColorDialogState, ColorTarget, CursorPlacement, Dialog, PathEntryState,
+    PathMode, PendingAction,
+};
+use eframe::egui;
+
 use crate::app::files::{default_dir_string, safe_pick_file};
 
 impl AppState {
@@ -22,13 +27,13 @@ impl AppState {
                 self.set_status("Recent files cleared");
             }
             Action::Save => {
-                if self.editor.edit.is_some() {
+                if self.editor.is_editing() {
                     self.commit_edit_ui();
                 }
                 self.save_current(ctx);
             }
             Action::SaveAs => {
-                if self.editor.edit.is_some() {
+                if self.editor.is_editing() {
                     self.commit_edit_ui();
                 }
                 self.save_as(ctx);
@@ -86,7 +91,7 @@ impl AppState {
                 }
             }
             Action::ColorDialog(target) => {
-                let Some(node) = self.editor.doc.node(self.editor.selection) else {
+                let Some(node) = self.editor.doc().node(self.editor.selected_id()) else {
                     return;
                 };
                 let current = match target {
@@ -152,7 +157,7 @@ impl AppState {
     }
 
     pub(super) fn request_pending(&mut self, pending: PendingAction, ctx: &egui::Context) {
-        if self.editor.edit.is_some() {
+        if self.editor.is_editing() {
             self.commit_edit_ui();
         }
         if self.editor.dirty() {

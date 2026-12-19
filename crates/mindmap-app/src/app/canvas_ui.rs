@@ -1,4 +1,16 @@
-use super::*;
+use std::time::{Duration, Instant};
+
+use eframe::egui::text::CCursorRange;
+use eframe::egui::{
+    self, Align, CursorIcon, FontId, Key, Layout, Modifiers, PointerButton, Pos2, Rect as EguiRect,
+    Sense, TextEdit, Ui, UiBuilder, Vec2 as EguiVec2,
+};
+use mindmap_editor::{Editor, Viewport};
+use mindmap_layout::{FONT_SIZE, NODE_H_PADDING, NODE_V_PADDING};
+use mindmap_model::NodeId;
+
+use super::{AppState, CursorPlacement, InitialViewMode, edit_widget_id};
+use crate::canvas::{DEFAULT_TEXT_COLOR, PaintParams, paint_map, to_color32, to_screen_rect};
 
 impl AppState {
     pub(super) fn canvas_ui(&mut self, ui: &mut Ui) {
@@ -20,7 +32,7 @@ impl AppState {
         }
 
         let modal = self.modal_open();
-        let edit_active_at_start = self.editor.edit.is_some();
+        let edit_active_at_start = self.editor.is_editing();
         let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
         let pointer_in_canvas = pointer_pos
             .map(|p| canvas_rect.contains(p))
@@ -83,12 +95,12 @@ impl AppState {
             width: self.editor.viewport.width,
             height: self.editor.viewport.height,
         };
-        let editing_node = self.editor.edit.as_ref().map(|e| e.node);
+        let editing_node = self.editor.edit_session().map(|e| e.node());
         let params = PaintParams {
-            doc: &self.editor.doc,
+            doc: self.editor.doc(),
             layout: &self.layout,
             viewport: &local_viewport,
-            selected: self.editor.selection,
+            selected: self.editor.selected_id(),
             editing: editing_node,
             hover_indicator,
         };
@@ -107,7 +119,7 @@ impl AppState {
 
         // In-place text editor overlay. If edit mode starts this frame (double-click),
         // the editor is rendered next frame so focus can be requested reliably.
-        if !modal && edit_active_at_start && self.editor.edit.is_some() {
+        if !modal && edit_active_at_start && self.editor.is_editing() {
             self.render_edit_overlay(ui);
         }
     }
@@ -142,7 +154,7 @@ impl AppState {
             && let Some(p) = ctx.input(|i| i.pointer.interact_pos())
             && canvas_rect.contains(p)
             && !space_down
-            && self.editor.edit.is_none()
+            && !self.editor.is_editing()
         {
             let hit =
                 self.editor
@@ -166,8 +178,8 @@ impl AppState {
         };
 
         // Clicking inside the active node editor is handled by the TextEdit widget.
-        if self.editor.edit.is_some() {
-            let edited_node = self.editor.edit.as_ref().map(|e| e.node);
+        if self.editor.is_editing() {
+            let edited_node = self.editor.edit_session().map(|e| e.node());
             let inside_editor = edited_node
                 .and_then(|n| self.layout.rect(n))
                 .map(|r| {
@@ -223,7 +235,7 @@ impl AppState {
             Some((node, true)) => {
                 let folded = self
                     .editor
-                    .doc
+                    .doc()
                     .node(node)
                     .map(|n| n.folded)
                     .unwrap_or(false);
@@ -243,13 +255,13 @@ impl AppState {
     }
 
     pub(super) fn render_edit_overlay(&mut self, ui: &mut Ui) {
-        let Some(session) = self.editor.edit.as_ref() else {
+        let Some(session) = self.editor.edit_session() else {
             self.edit_buffer = None;
             return;
         };
-        let node_id = session.node;
+        let node_id = session.node();
         if self.edit_buffer.is_none() {
-            self.edit_buffer = Some(session.original_text.clone());
+            self.edit_buffer = Some(session.original_text().to_string());
         }
         let Some(world_rect) = self.layout.rect(node_id) else {
             return;
@@ -300,7 +312,7 @@ impl AppState {
         );
         let text_color = self
             .editor
-            .doc
+            .doc()
             .node(node_id)
             .and_then(|n| n.text_color)
             .map(to_color32)
@@ -347,13 +359,13 @@ impl AppState {
             self.invalidate_layout();
         }
         self.edit_buffer = Some(buffer);
-        if output.response.lost_focus() && self.editor.edit.is_some() {
+        if output.response.lost_focus() && self.editor.is_editing() {
             self.commit_edit_ui();
         }
     }
 
     pub(super) fn start_edit_with_cursor(&mut self, placement: Option<CursorPlacement>) {
-        if self.editor.edit.is_some() {
+        if self.editor.is_editing() {
             return;
         }
         if self.editor.begin_edit() {

@@ -65,7 +65,7 @@ fn subtree_union(doc: &Document, layout: &LayoutResult, id: NodeId) -> Option<Re
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(48))]
+    #![proptest_config(ProptestConfig::with_cases(case_count(48)))]
 
     #[test]
     fn layout_has_no_overlaps_and_exact_gaps(s in spec(3)) {
@@ -151,7 +151,7 @@ proptest! {
         let root = doc.root_id();
         build(&mut doc, root, &s);
         let before = layout(&doc);
-        let ids: Vec<NodeId> = doc.iter().filter(|(id, n)| *id != root && !n.children.is_empty()).map(|(id, _)| id).collect();
+        let ids: Vec<NodeId> = doc.iter().filter(|(id, n)| *id != root && !n.children().is_empty()).map(|(id, _)| id).collect();
         let original: Vec<(NodeId, bool)> = ids
             .iter()
             .map(|id| (*id, doc.expect_node(*id).folded))
@@ -168,4 +168,12 @@ proptest! {
         let after = layout(&doc);
         prop_assert_eq!(before.rects, after.rects);
     }
+}
+
+/// Number of cases per property; `PROPTEST_CASES` overrides the default for deeper runs.
+fn case_count(default: u32) -> u32 {
+    std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }

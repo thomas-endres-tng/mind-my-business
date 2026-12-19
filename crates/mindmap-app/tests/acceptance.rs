@@ -1,8 +1,8 @@
 //! End-to-end user acceptance test driven through the real UI state machine
-//! using a real-world map as the starting document.
+//! using a realistic `.mm` map as the starting document.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{Key, Modifiers, Vec2};
 use egui_kittest::Harness;
@@ -12,13 +12,14 @@ use mindmap_fs::SettingsStore;
 use mindmap_model::Color;
 use tempfile::TempDir;
 
-fn reference_map() -> std::path::PathBuf {
+/// Hand-written `.mm` map committed with the project (see `fixtures/maps`).
+fn fixture_map() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
-        .join("reference")
+        .join("fixtures")
         .join("maps")
-        .join("sample.mm")
+        .join("features.mm")
 }
 
 fn type_text(harness: &mut Harness<'_, AppState>, text: &str) {
@@ -29,17 +30,17 @@ fn type_text(harness: &mut Harness<'_, AppState>, text: &str) {
 }
 
 fn make_harness(state: AppState) -> Harness<'static, AppState> {
+    // The fixture contains CJK text that egui's bundled test fonts cannot draw.
+    // The app uses system fonts and falls back to a placeholder box, so do the same here.
     Harness::builder()
         .with_size(Vec2::new(1280.0, 800.0))
+        .allow_missing_glyphs()
         .build_ui_state(|ui, state: &mut AppState| state.show(ui), state)
 }
 
 #[test]
 fn user_acceptance_journey_on_realistic_map() {
-    let source_map = reference_map();
-    if !source_map.exists() {
-        return;
-    }
+    let source_map = fixture_map();
     let dir: TempDir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config");
     fs::create_dir_all(&config).unwrap();
@@ -51,22 +52,22 @@ fn user_acceptance_journey_on_realistic_map() {
     let state = AppState::launch(store.clone(), config.clone(), Some(map_path.clone())).unwrap();
     assert_eq!(state.window_title(), "accepted.mm — mind-my-business");
     assert!(!state.editor.dirty());
-    assert_eq!(state.editor.selection, state.editor.doc.root_id());
+    assert_eq!(state.editor.selected_id(), state.editor.doc().root_id());
     let mut harness = make_harness(state);
     harness.run();
     harness.get_by_label("File");
     harness.get_by_label("100%");
-    let original_nodes = harness.state().editor.doc.node_count();
+    let original_nodes = harness.state().editor.doc().node_count();
     let original_unknown: usize = harness
         .state()
         .editor
-        .doc
+        .doc()
         .iter()
         .map(|(_, n)| n.unknown_children.len())
         .sum();
     assert!(
         original_unknown > 0,
-        "style definitions must be preserved on load"
+        "style definitions and other unsupported content must be preserved"
     );
 
     // 2. Add a child and type multi-line text.
@@ -80,10 +81,15 @@ fn user_acceptance_journey_on_realistic_map() {
     harness.run();
     harness.key_press(Key::Enter);
     harness.run();
-    let root = harness.state().editor.doc.root_id();
-    let milestone = harness.state().editor.doc.children(root)[0];
+    let root = harness.state().editor.doc().root_id();
+    let milestone = harness.state().editor.selected_id();
+    assert_eq!(harness.state().editor.doc().parent(milestone), Some(root));
     assert_eq!(
-        harness.state().editor.doc.expect_node(milestone).text,
+        harness.state().editor.doc().children(root).last(),
+        Some(&milestone)
+    );
+    assert_eq!(
+        harness.state().editor.doc().expect_node(milestone).text,
         "Milestone 1\nDetails line"
     );
     assert!(harness.state().editor.dirty());
@@ -103,7 +109,7 @@ fn user_acceptance_journey_on_realistic_map() {
         harness
             .state()
             .editor
-            .doc
+            .doc()
             .expect_node(milestone)
             .background_color,
         Some(Color::rgb(0xFD, 0xD8, 0x35))
@@ -121,7 +127,12 @@ fn user_acceptance_journey_on_realistic_map() {
     harness.get_by_label("Apply").click();
     harness.run();
     assert_eq!(
-        harness.state().editor.doc.expect_node(milestone).edge_color,
+        harness
+            .state()
+            .editor
+            .doc()
+            .expect_node(milestone)
+            .edge_color,
         Some(Color::rgb(0x15, 0x65, 0xC0))
     );
 
@@ -135,23 +146,22 @@ fn user_acceptance_journey_on_realistic_map() {
     harness.run();
     harness.key_press(Key::Enter);
     harness.run();
-    let second = harness.state().editor.doc.children(root)[1];
+    let second = harness.state().editor.selected_id();
+    let last_two = |harness: &Harness<'_, AppState>| {
+        let children = harness.state().editor.doc().children(root);
+        children[children.len() - 2..].to_vec()
+    };
+    assert_eq!(last_two(&harness), [milestone, second]);
     assert_eq!(
-        harness.state().editor.doc.expect_node(second).text,
+        harness.state().editor.doc().expect_node(second).text,
         "Second branch"
     );
     harness.key_press_modifiers(Modifiers::COMMAND, Key::ArrowUp);
     harness.run();
-    assert_eq!(
-        harness.state().editor.doc.children(root),
-        &[second, milestone]
-    );
+    assert_eq!(last_two(&harness), [second, milestone]);
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run();
-    assert_eq!(
-        harness.state().editor.doc.children(root),
-        &[milestone, second]
-    );
+    assert_eq!(last_two(&harness), [milestone, second]);
 
     // 5. Add a grandchild, navigate to parent, fold and unfold.
     let now = harness.state().now_ms();
@@ -163,17 +173,22 @@ fn user_acceptance_journey_on_realistic_map() {
     harness.run();
     harness.key_press(Key::Enter);
     harness.run();
-    let subtask = harness.state().editor.selection;
-    harness.key_press(Key::ArrowLeft);
+    let subtask = harness.state().editor.selected_id();
+    // Moving towards the root is Left on the right-hand side and Right on the left-hand side.
+    let towards_root = match harness.state().layout.resolved_side(milestone) {
+        Some(mindmap_model::Side::Left) => Key::ArrowRight,
+        _ => Key::ArrowLeft,
+    };
+    harness.key_press(towards_root);
     harness.run();
-    assert_eq!(harness.state().editor.selection, milestone);
+    assert_eq!(harness.state().editor.selected_id(), milestone);
     harness.key_press(Key::Space);
     harness.run();
-    assert!(harness.state().editor.doc.expect_node(milestone).folded);
+    assert!(harness.state().editor.doc().expect_node(milestone).folded);
     harness.key_press(Key::Space);
     harness.run();
-    assert!(!harness.state().editor.doc.expect_node(milestone).folded);
-    assert!(harness.state().editor.doc.contains(subtask));
+    assert!(!harness.state().editor.doc().expect_node(milestone).folded);
+    assert!(harness.state().editor.doc().contains(subtask));
 
     // 6. Zoom controls.
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Equals);
@@ -213,18 +228,18 @@ fn user_acceptance_journey_on_realistic_map() {
     );
     let reopened = AppState::launch(store, config, Some(map_path.clone())).unwrap();
     assert_eq!(
-        reopened.editor.doc.node_count(),
+        reopened.editor.doc().node_count(),
         reparsed.document.node_count()
     );
     assert!(!reopened.editor.dirty());
-    let reopened_root = reopened.editor.doc.root_id();
+    let reopened_root = reopened.editor.doc().root_id();
     assert!(
         reopened
             .editor
-            .doc
+            .doc()
             .children(reopened_root)
             .iter()
-            .any(|id| reopened.editor.doc.expect_node(*id).text == "Milestone 1\nDetails line")
+            .any(|id| reopened.editor.doc().expect_node(*id).text == "Milestone 1\nDetails line")
     );
 
     // 8. Quit cleanly from the reopened document.

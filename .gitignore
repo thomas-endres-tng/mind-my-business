@@ -2,4 +2,3 @@
 **/tests/snapshots/**/*.diff.png
 **/tests/snapshots/**/*.new.png
 .DS_Store
-/reference

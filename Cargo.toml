@@ -8,12 +8,15 @@ members = [
     "crates/mindmap-fs",
     "crates/mindmap-app",
 ]
+# The libFuzzer target builds with its own (nightly) configuration.
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.96"
 license = "GPL-3.0-or-later"
+publish = false
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

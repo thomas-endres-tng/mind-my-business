@@ -87,12 +87,12 @@ fn build_node(doc: &mut Document, parent: NodeId, spec: &NodeSpec) -> NodeId {
 
 fn assert_docs_equivalent(a: &Document, b: &Document) {
     assert_eq!(a.node_count(), b.node_count());
-    assert_eq!(a.map_meta, b.map_meta);
+    assert_eq!(a.map_meta(), b.map_meta());
     let mut stack = vec![(a.root_id(), b.root_id())];
     while let Some((na, nb)) = stack.pop() {
         let x = a.expect_node(na);
         let y = b.expect_node(nb);
-        assert_eq!(x.xml_id, y.xml_id);
+        assert_eq!(x.xml_id(), y.xml_id());
         assert_eq!(x.text, y.text);
         assert_eq!(x.text_source, y.text_source);
         assert_eq!(x.created_ms, y.created_ms);
@@ -105,15 +105,59 @@ fn assert_docs_equivalent(a: &Document, b: &Document) {
         assert_eq!(x.unknown_attrs, y.unknown_attrs);
         assert_eq!(x.unknown_children, y.unknown_children);
         assert_eq!(x.edge_unknown_attrs, y.edge_unknown_attrs);
-        assert_eq!(x.children.len(), y.children.len());
-        for (ca, cb) in x.children.iter().zip(y.children.iter()) {
+        assert_eq!(x.children().len(), y.children().len());
+        for (ca, cb) in x.children().iter().zip(y.children().iter()) {
             stack.push((*ca, *cb));
         }
     }
 }
 
+const SEED_MAP: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<map version="mind-my-business 0.1.0" custom="1">
+  <!-- seed -->
+  <node TEXT="Root &amp; &#x263A;" ID="ID_1" FOLDED="false" COLOR="#112233" ALPHA="200">
+    <theme name="default"><settings auto-fit="false"/></theme>
+    <note format="html"><html><body><p>note</p></body></html></note>
+    <node TEXT="Left" ID="ID_2" POSITION="left" FOLDED="true">
+      <edge COLOR="#ff0000" WIDTH="2"/>
+      <node TEXT="Deep" ID="ID_3"><![CDATA[raw]]></node>
+    </node>
+    <node LOCALIZED_TEXT="new_mindmap" ID="ID_4" POSITION="bottom_or_right"/>
+  </node>
+</map>
+"##;
+
+const SYNTAX_FRAGMENTS: &[&str] = &[
+    "<",
+    ">",
+    "/>",
+    "</node>",
+    "<node>",
+    "<node ID=\"ID_1\">",
+    "&",
+    "&amp;",
+    "&#0;",
+    "&#xD800;",
+    "\"",
+    "'",
+    "<!--",
+    "-->",
+    "<![CDATA[",
+    "]]>",
+    "<!DOCTYPE x>",
+    "<?pi?>",
+    "=",
+    " ID=\"\"",
+    "\u{0}",
+    "\u{FFFF}",
+    "\u{1F600}",
+    "\r\n",
+    " FOLDED=\"maybe\"",
+    " COLOR=\"#zz\"",
+];
+
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(ProptestConfig::with_cases(case_count(64)))]
 
     #[test]
     fn arbitrary_documents_roundtrip(spec in node_strategy(3)) {
@@ -132,17 +176,54 @@ proptest! {
         let _ = parse_bytes(&bytes);
     }
 
+    /// Mutates a valid map (byte flips, insertions, truncation, splices of XML
+    /// syntax) so the parser is exercised past the first byte. Any input must
+    /// either fail cleanly or produce a valid document that re-serializes.
+    #[test]
+    fn mutated_maps_never_panic_and_stay_valid(
+        edits in prop::collection::vec(
+            (any::<prop::sample::Index>(), 0u8..4, prop::sample::select(SYNTAX_FRAGMENTS)),
+            1..8,
+        ),
+        flip in any::<u8>(),
+    ) {
+        let mut bytes = SEED_MAP.as_bytes().to_vec();
+        for (index, kind, fragment) in edits {
+            let at = index.index(bytes.len() + 1);
+            match kind {
+                0 => bytes.splice(at..at, fragment.bytes()).for_each(drop),
+                1 if at < bytes.len() => bytes[at] ^= flip | 1,
+                2 if at < bytes.len() => { bytes.remove(at); }
+                _ => bytes.truncate(at.max(1)),
+            }
+        }
+        if let Ok(result) = parse_bytes(&bytes) {
+            prop_assert!(result.document.validate().is_ok());
+            let out = serialize(&result.document);
+            let again = parse_bytes(out.as_bytes()).expect("re-serialized document must parse");
+            prop_assert_eq!(serialize(&again.document), out);
+        }
+    }
+
     #[test]
     fn localized_and_unknown_map_attrs_roundtrip(key in "[a-z_]{1,20}") {
         let mut doc = Document::new(0);
         let root = doc.root_id();
         doc.expect_node_mut(root).text = key.clone();
         doc.expect_node_mut(root).text_source = TextSource::Localized { key: key.clone() };
-        doc.map_meta.unknown_attrs.push(("CUSTOM".into(), "Value".into()));
-        doc.map_meta.before_root.push(RawNode::Comment("hello".into()));
+        doc.map_meta_mut().unknown_attrs.push(("CUSTOM".into(), "Value".into()));
+        doc.map_meta_mut().before_root.push(RawNode::Comment("hello".into()));
         let out = serialize(&doc);
         let res = parse_bytes(out.as_bytes()).unwrap();
         assert_eq!(res.document.expect_node(res.document.root_id()).text_source, TextSource::Localized { key });
-        assert_eq!(res.document.map_meta.unknown_attrs, vec![("CUSTOM".into(), "Value".into())]);
+        assert_eq!(res.document.map_meta().unknown_attrs, vec![("CUSTOM".into(), "Value".into())]);
     }
+}
+
+/// Number of cases per property; `PROPTEST_CASES` overrides the default for deeper runs.
+fn case_count(default: u32) -> u32 {
+    std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }

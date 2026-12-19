@@ -61,10 +61,16 @@ Cargo workspace with strict separation between headless logic and the egui deskt
 Dependency direction is acyclic: model ← format/layout ← editor ← fs/app. Core logic is
 headless-testable and uses injected timestamps for deterministic tests.
 
+Tree structure and node identity are private to `mindmap-model`: every mutation goes through
+`Document` methods, which record before-images of the touched nodes. Undo/redo stores only these
+changes (memory proportional to what an edit touched, not to the map size), and the editor's
+document, selection and edit session are only changed through editor commands.
+
 ## Build and Run
 
-Prerequisites: current stable Rust (MSRV 1.95, edition 2024), Cargo, and the platform C toolchain
-needed by `eframe`/`glow`.
+Prerequisites: Rust via rustup (the exact toolchain is pinned in `rust-toolchain.toml`; the minimum
+supported version is 1.96, edition 2024), Cargo, and the platform C toolchain needed by
+`eframe`/`glow`.
 
 ```sh
 cargo build --release -p mindmap-app --bin mind-my-business
@@ -76,14 +82,16 @@ Development checks:
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo run --release -p mindmap-app --example benchmark
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo run --release --locked -p mindmap-app --example benchmark
+cargo deny check                      # supply chain; needs `cargo install cargo-deny`
 ```
 
-The benchmark generates a ~40k-node synthetic map; on the development machine it measured
-approximately 10 ms serialize, 37 ms parse+validate, and 14 ms layout in release mode (targets:
-open 10k nodes ≤ 1 s, layout 10k nodes ≤ 50 ms).
+The benchmark generates a ~10k-node synthetic map and **fails** (exit 1) when a budget is exceeded:
+open (parse + validate + layout) ≤ 1 s, layout ≤ 50 ms, and one edit/undo/redo step ≤ 1 ms. On the
+development machine it measured about 23 ms, 3 ms and under 1 µs. `MMB_BENCH_BUDGET_FACTOR` scales
+the budgets (CI uses 2 for noisy shared runners).
 
 Pushing a Git tag builds release binaries for Linux x86_64, Windows x86_64, macOS Apple Silicon,
 and macOS Intel, then publishes them with checksums via GitHub Actions or Forgejo Actions. See
@@ -92,10 +100,11 @@ and macOS Intel, then publishes them with checksums via GitHub Actions or Forgej
 ## Command-Line Interface
 
 ```
-mind-my-business [OPTIONS] [FILE]
+mind-my-business [OPTIONS] [--] [FILE]
   FILE             open an existing .mm file (otherwise start a new map)
   -h, --help       print help and exit 0
   -V, --version    print version and exit 0
+  --               treat the next argument as a file even if it starts with `-`
 ```
 
 Exit codes: `0` success/normal quit, `1` file access/parse/runtime startup error, `2` usage error.
@@ -167,14 +176,17 @@ Right-click opens the node context menu. Space+drag pans without toggling foldin
 
 ## File Safety and Locations
 
-- **Save**: serialize in memory → temp file in the same directory → flush/sync → preserve
-  permissions → copy existing target to `<file>.bak` → atomic rename → directory sync.
+- **Save**: serialize in memory → temp file in the same directory, created with the target's
+  permissions → flush/sync → copy existing target to `<file>.bak` → atomic rename → directory sync.
+  Symbolic links are followed: the linked file is updated and the link is kept.
   Failures remove temp files, leave the target untouched, keep the document dirty, and show an
   error dialog.
 - **Backup**: single rotating `<file>.bak` before overwriting an existing file; backup failure is
   a non-fatal warning.
 - **Autosave**: every 60 s while dirty and changed; path-backed maps use
-  `<dir>/.<filename>.autosave`; untitled maps use `<config>/recovery/untitled.mm`. Successful
+  `<dir>/.<filename>.autosave`; untitled maps use `<config>/recovery/untitled.mm`. Autosaves,
+  `settings.json` and newly created config/recovery directories are owner-only (0600/0700 on Unix),
+  so unsaved content is never readable by other users. Successful
   manual saves and “Don’t Save” remove the relevant autosave. Recovery is offered on open/startup
   with Recover/Discard.
 - **External change**: baseline mtime/size/content hash; before save and on window focus, a
@@ -187,29 +199,43 @@ Right-click opens the node context menu. Space+drag pans without toggling foldin
   - Linux: `$XDG_CONFIG_HOME/mind-my-business/settings.json` or `~/.config/mind-my-business/settings.json`
   - Override config root with `MIND_MY_BUSINESS_CONFIG_DIR`. Corrupt files are moved to
     `settings.json.invalid` and defaults are used.
+  - If no per-user config directory can be determined, a fresh private directory with an
+    unpredictable name is created in the system temp directory for that session only (with a
+    warning); a shared, predictable temp path is never used.
 - **Logging**: `MIND_MY_BUSINESS_LOG=debug` enables stderr diagnostics; node text content is never
   logged.
 - **No network, telemetry, or shell execution.**
 
 ## Testing and Validation
 
-- Unit tests in every crate (model invariants, parser/writer, colors, layout geometry, navigation
-  scoring, undo/redo selection, viewport math, atomic writes/backups/autosave/settings).
-- Property tests (`proptest`): arbitrary document round-trip, arbitrary-byte no-panic parsing,
-  random-tree layout non-overlap/exact gaps/determinism/fold round-trip.
+- Unit tests in every crate (model invariants and change recording, parser/writer, colors, layout
+  geometry, navigation scoring, undo/redo selection, viewport math, atomic writes/backups/
+  permissions/symlinks/autosave/settings).
+- Property tests (`proptest`):
+  - `.mm` format: arbitrary document round-trip; arbitrary bytes and mutated real-world maps never
+    panic, and anything accepted re-serializes identically.
+  - Layout: random-tree non-overlap, exact gaps, determinism, fold round-trip.
+  - Editor: random command sequences (create, edit, cancel, delete, move, promote/demote, fold,
+    colors, navigation, undo/redo) keep the tree valid and the selection visible; undoing
+    everything restores the original document exactly, and redo restores the final one.
+
+  Set `PROPTEST_CASES` for deeper runs (CI runs 20,000 cases weekly).
+- Fixture maps in `fixtures/maps/` (written for this project, covering older and current format
+  features: style definitions, rich-text notes, attributes, icons, links, CDATA, entities,
+  invalid values, duplicate/missing IDs, CRLF and BOM).
+  They are checked in UTF-8 and both UTF-16 byte orders for parsing, validation,
+  byte-identical re-saves and preservation of unknown content, and they drive the acceptance
+  journey. The fixtures are always present, so these tests always run in CI.
 - Component/integration tests: file lifecycle, conflict detection, recovery, CLI launch, corrupt
-  autosave, active-edit commit on close/save, full app lifecycle on a real map.
+  autosave, active-edit commit on close/save, read-only files, full app lifecycle.
 - Headless UI tests with `egui_kittest`: menus, keyboard create/edit/delete/undo/redo, F2 and
   double-click editing, colors (palette + typed hex validation), fold, zoom/status controls,
   unsaved prompt (Cancel/Don’t Save/Save), error/shortcuts/about/recovery/conflict dialogs,
   right-click context menu, canvas click/fold indicator, high-DPI hit testing.
-- Real-map validation: an integration test parses, validates, saves, reparses, and checks
-  byte-idempotence and unknown-content preservation for all `.mm` files in the optional local
-  `reference/` folder of real-world maps, plus an edit-and-save round-trip through the editor.
-- Fault injection for each atomic-save step; Unix permission preservation; size limits.
-- Acceptance journey: starts from a real-world map and exercises launch, multiline
-  editing, colors, reorder, navigation, folding, zoom, save/backup/reopen, and quit
-  (`crates/mindmap-app/tests/acceptance.rs`).
+- Injected failures for each atomic-save step; Unix permission preservation; size limits.
+- Parser fuzzing with libFuzzer (`fuzz/`, weekly in CI; see `fuzz/README.md`).
+- CI also enforces benchmark budgets, the minimum supported Rust version, `cargo deny`
+  (advisories, licenses, sources) and a line-coverage floor (`cargo llvm-cov`).
 - Reviews: [`docs/architecture-review.md`](docs/architecture-review.md),
   [`docs/clean-code-review.md`](docs/clean-code-review.md),
   [`docs/ux-review.md`](docs/ux-review.md), [`docs/uat.md`](docs/uat.md).

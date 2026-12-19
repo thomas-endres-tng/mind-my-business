@@ -16,17 +16,24 @@ fn make_state(dir: &TempDir) -> AppState {
     AppState::new(store, cfg)
 }
 
+fn set_readonly(path: &std::path::Path, readonly: bool) {
+    let mut perms = fs::metadata(path).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(readonly);
+    fs::set_permissions(path, perms).unwrap();
+}
+
 fn add_child_text(state: &mut AppState, parent_text: Option<&str>, text: &str) {
     let now = state.now_ms();
     if let Some(pt) = parent_text {
         let id = state
             .editor
-            .doc
+            .doc()
             .iter()
             .find(|(_, n)| n.text == pt)
             .map(|(id, _)| id)
             .expect("parent exists");
-        state.editor.selection = id;
+        state.editor.select_node(id, 0);
     }
     let child = state.editor.add_child(now).expect("can add child");
     state.editor.set_edit_text(text);
@@ -40,9 +47,13 @@ fn new_state_is_clean_untitled_and_root_selected() {
     let state = make_state(&dir);
     assert_eq!(state.window_title(), "Untitled — mind-my-business");
     assert!(!state.editor.dirty());
-    assert_eq!(state.editor.selection, state.editor.doc.root_id());
+    assert_eq!(state.editor.selected_id(), state.editor.doc().root_id());
     assert_eq!(
-        state.editor.doc.expect_node(state.editor.selection).text,
+        state
+            .editor
+            .doc()
+            .expect_node(state.editor.selected_id())
+            .text,
         "New Mindmap"
     );
     assert_eq!(state.editor.viewport.zoom, 1.0);
@@ -75,7 +86,7 @@ fn save_as_appends_extension_sets_title_and_recent_and_backup() {
     assert!(String::from_utf8_lossy(&content_v1).contains("Child A"));
 
     // Second save creates a backup of v1.
-    state.editor.selection = state.editor.doc.root_id();
+    state.editor.select_node(state.editor.doc().root_id(), 0);
     add_child_text(&mut state, None, "Child B");
     let outcome = state.save_as_path(&actual);
     assert_eq!(outcome, SaveOutcome::Saved);
@@ -117,8 +128,10 @@ fn read_only_document_save_fails_suggesting_save_as_and_save_as_works() {
     let mut state = make_state(&dir);
     add_child_text(&mut state, None, "Read only test");
     assert_eq!(state.save_as_path(&path), SaveOutcome::Saved);
-    // Simulate read-only state on the loaded document.
-    state.editor.read_only = true;
+    // Make the file read-only on disk and reopen it.
+    set_readonly(&path, true);
+    state.open_file_direct(path.clone());
+    assert!(state.is_read_only());
     add_child_text(&mut state, Some("New Mindmap"), "Later");
     let ctx = egui::Context::default();
     state.perform_action(mindmap_app::app::Action::Save, &ctx);
@@ -128,8 +141,8 @@ fn read_only_document_save_fails_suggesting_save_as_and_save_as_works() {
     let other = dir.path().join("writable.mm");
     assert_eq!(state.save_as_path(&other), SaveOutcome::Saved);
     assert!(!state.editor.dirty());
-    assert!(!state.editor.read_only);
-    assert_eq!(state.editor.path.as_deref(), Some(other.as_path()));
+    assert!(!state.is_read_only());
+    assert_eq!(state.document_path(), Some(other.as_path()));
 }
 
 #[test]
@@ -186,12 +199,12 @@ fn open_valid_and_invalid_files() {
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text,
         "Root"
     );
-    assert_eq!(state.editor.doc.node_count(), 2);
+    assert_eq!(state.editor.doc().node_count(), 2);
     assert_eq!(state.window_title(), "good.mm — mind-my-business");
     assert_eq!(state.settings.last_open_dir.as_deref(), Some(dir.path()));
 
@@ -200,12 +213,12 @@ fn open_valid_and_invalid_files() {
     fs::write(&bad, b"<map><node TEXT=\"x\" ID=\"ID_1\"></map>").unwrap();
     state.open_file_direct(bad);
     assert!(matches!(state.dialog, Some(Dialog::Error(_))));
-    assert_eq!(state.editor.doc.node_count(), 2);
+    assert_eq!(state.editor.doc().node_count(), 2);
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text,
         "Root"
     );
@@ -219,7 +232,7 @@ fn recovery_prompt_appears_for_sibling_autosave() {
     add_child_text(&mut state, None, "Original content");
     assert_eq!(state.save_as_path(&path), SaveOutcome::Saved);
     // Create an autosave representing newer unsaved content.
-    let mut recovered = state.editor.doc.clone();
+    let mut recovered = state.editor.doc().clone();
     let root = recovered.root_id();
     let child = recovered.children(root)[0];
     recovered.expect_node_mut(child).text = "Recovered content".into();
@@ -235,12 +248,12 @@ fn recovery_prompt_appears_for_sibling_autosave() {
         other => panic!("expected recovery dialog, got {other:?}"),
     }
     // Current doc is still the original.
-    let root = state.editor.doc.root_id();
+    let root = state.editor.doc().root_id();
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.children(root)[0])
+            .doc()
+            .expect_node(state.editor.doc().children(root)[0])
             .text,
         "Original content"
     );
@@ -286,7 +299,7 @@ fn unsaved_prompt_is_raised_when_dirty() {
             pending: PendingAction::New
         })
     ));
-    assert_eq!(state.editor.doc.node_count(), 2);
+    assert_eq!(state.editor.doc().node_count(), 2);
 }
 
 #[test]
@@ -308,8 +321,8 @@ fn recent_missing_file_pruned_without_changing_document() {
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text,
         "New Mindmap"
     );
@@ -344,12 +357,12 @@ fn cli_launch_validates_file_and_returns_errors() {
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text,
         "CLI Root"
     );
-    assert_eq!(state.editor.path.as_deref(), Some(good.as_path()));
+    assert_eq!(state.document_path(), Some(good.as_path()));
     assert!(!state.editor.dirty());
 }
 
@@ -383,12 +396,13 @@ fn window_title_reflects_dirty_and_readonly() {
     let p = dir.path().join("doc.mm");
     state.save_as_path(&p);
     assert_eq!(state.window_title(), "doc.mm — mind-my-business");
-    state.editor.read_only = true;
+    set_readonly(&p, true);
+    state.open_file_direct(p.clone());
     assert_eq!(
         state.window_title(),
         "doc.mm (read-only) — mind-my-business"
     );
-    state.editor.read_only = false;
+    set_readonly(&p, false);
 }
 
 #[test]
@@ -441,16 +455,13 @@ fn settings_persist_recent_and_window_geometry_on_drop() {
 }
 
 #[test]
-fn full_app_lifecycle_on_real_map() {
+fn full_app_lifecycle_on_realistic_map() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
-        .join("reference")
-        .join("doc")
-        .join("functions.mm");
-    if !source.exists() {
-        return;
-    }
+        .join("fixtures")
+        .join("maps")
+        .join("features.mm");
     let dir = tempfile::tempdir().unwrap();
     let cfg = dir.path().join("config");
     fs::create_dir_all(&cfg).unwrap();
@@ -458,10 +469,10 @@ fn full_app_lifecycle_on_real_map() {
     fs::copy(&source, &path).unwrap();
     let store = SettingsStore::new(cfg.join("settings.json"));
     let mut state = AppState::launch(store.clone(), cfg.clone(), Some(path.clone())).unwrap();
-    let original_count = state.editor.doc.node_count();
+    let original_count = state.editor.doc().node_count();
     let original_raw: usize = state
         .editor
-        .doc
+        .doc()
         .iter()
         .map(|(_, n)| n.unknown_children.len())
         .sum();
@@ -470,9 +481,9 @@ fn full_app_lifecycle_on_real_map() {
 
     // Perform core edits through the app state.
     let now = state.now_ms();
-    let root = state.editor.doc.root_id();
-    state.editor.selection = root;
-    let child = state.editor.add_child(now).unwrap();
+    let root = state.editor.doc().root_id();
+    state.editor.select_node(root, 0);
+    state.editor.add_child(now).unwrap();
     state.editor.set_edit_text("Added through mind-my-business");
     assert!(state.editor.commit_edit(now + 1));
     state
@@ -521,9 +532,8 @@ fn full_app_lifecycle_on_real_map() {
     );
     // Reopen saved file in a fresh app instance.
     let state2 = AppState::launch(store, cfg, Some(path)).unwrap();
-    assert_eq!(state2.editor.doc.node_count(), original_count + 1);
+    assert_eq!(state2.editor.doc().node_count(), original_count + 1);
     assert!(!state2.editor.dirty());
-    let _ = child;
 }
 
 #[test]
@@ -547,8 +557,8 @@ fn corrupt_autosave_keeps_original_usable_and_shows_error() {
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.children(state.editor.doc.root_id())[0])
+            .doc()
+            .expect_node(state.editor.doc().children(state.editor.doc().root_id())[0])
             .text,
         "Original"
     );
@@ -579,22 +589,21 @@ fn active_edit_is_committed_before_file_actions_and_prompts() {
     let ctx = egui::Context::default();
     // Requesting New must commit the edit and prompt because the document is now dirty.
     state.perform_action(mindmap_app::app::Action::New, &ctx);
-    assert!(state.editor.edit.is_none());
+    assert!(!state.editor.is_editing());
     assert!(state.editor.dirty());
     assert!(matches!(state.dialog, Some(Dialog::Unsaved { .. })));
     assert_eq!(
         state
             .editor
-            .doc
-            .expect_node(state.editor.doc.root_id())
+            .doc()
+            .expect_node(state.editor.doc().root_id())
             .text,
         "In-progress edit"
     );
     // Cancel prompt, then Save via menu action must save the committed text.
     state.dialog = None;
     let path = dir.path().join("edited.mm");
-    state.editor.path = Some(path.clone());
-    state.baseline = None;
+    assert_eq!(state.save_as_path(&path), SaveOutcome::Saved);
     assert!(state.editor.begin_edit());
     assert!(state.editor.set_edit_text("Saved in-progress edit"));
     state.perform_action(mindmap_app::app::Action::Save, &ctx);

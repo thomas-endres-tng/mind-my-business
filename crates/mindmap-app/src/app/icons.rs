@@ -1,7 +1,6 @@
 //! Vector icons for toolbar buttons (painted directly, no font dependency).
 
-use super::*;
-use eframe::egui::{Atom, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind};
+use eframe::egui::{self, Atom, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ToolbarIcon {
