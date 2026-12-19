@@ -222,4 +222,6 @@ mind-my-business is free software licensed under the
 it and/or modify it under the terms of the GNU General Public License as published by the Free
 Software Foundation, either version 3 of the License, or (at your option) any later version.
 
-Third-party dependencies use GPLv3-compatible licenses; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Third-party dependencies use GPLv3-compatible licenses; the complete third-party crate inventory and
+license texts are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) (regenerate with
+`python3 scripts/update-third-party-notices.py`).
