@@ -116,8 +116,8 @@ This change adds the following capabilities (each in its own delta spec):
 ## Impact
 
 - **New files:** `Cargo.toml`, `Cargo.lock`, `crates/*`, `openspec/**`, tests/fixtures, CI config.
-- **Dependencies:** added Rust crates listed in `project.md`; all must be permissively licensed and
-  offline at runtime.
+- **Dependencies:** added Rust crates listed in `project.md`; all must have licenses compatible with
+  GPL-3.0-or-later and remain offline at runtime.
 - **Users:** can open existing `.mm` maps, make core edits, and save them; saved maps remain
   valid `.mm` files, with unsupported content preserved.
 - **Risks and mitigations:**

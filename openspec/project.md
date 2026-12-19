@@ -35,7 +35,7 @@ fold/unfold, navigate, zoom/pan, and automatic tree layout.
   headless egui harness) for UI-level smoke tests.
 - **Benchmarks:** `criterion`.
 
-Dependencies must be permissively licensed and must not introduce network or telemetry behavior.
+The project is licensed under GPL-3.0-or-later. Dependencies must have licenses compatible with GPL-3.0-or-later and must not introduce network or telemetry behavior.
 
 ## Architecture Overview
 

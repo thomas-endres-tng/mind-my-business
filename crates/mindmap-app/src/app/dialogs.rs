@@ -479,7 +479,7 @@ impl AppState {
             ui.label("A small, fast desktop mind-map editor for .mm mind map files.");
             ui.label("Unsupported content is preserved when saving.");
             ui.add_space(6.0);
-            ui.label("License: MIT");
+            ui.label("License: GPL-3.0-or-later");
             ui.add_space(12.0);
             if ui.button("OK").clicked() {
                 close = true;

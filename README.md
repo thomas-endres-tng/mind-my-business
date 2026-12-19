@@ -217,4 +217,9 @@ Right-click opens the node context menu. Space+drag pans without toggling foldin
 
 ## License
 
-mind-my-business is licensed under the [MIT License](LICENSE). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+mind-my-business is free software licensed under the
+[GNU General Public License v3.0 or later](LICENSE) (SPDX: `GPL-3.0-or-later`). You may redistribute
+it and/or modify it under the terms of the GNU General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+Third-party dependencies use GPLv3-compatible licenses; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

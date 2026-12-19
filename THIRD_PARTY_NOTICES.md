@@ -1,8 +1,9 @@
 # Third-Party Notices
 
-mind-my-business is distributed under the MIT License. It depends on the following direct third-party
-crates (transitive dependencies are resolved by Cargo.lock and have compatible permissive
-licenses; run `cargo tree` / `cargo about` for a complete inventory):
+mind-my-business is distributed under the GNU General Public License, version 3 or later
+(`GPL-3.0-or-later`); see `LICENSE`. It depends on the following direct third-party crates
+(transitive dependencies are resolved by Cargo.lock and use licenses compatible with
+GPL-3.0-or-later; run `cargo tree` / `cargo about` for a complete inventory):
 
 | Crate | Purpose | License |
 |---|---|---|
