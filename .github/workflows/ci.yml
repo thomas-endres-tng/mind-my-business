@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test (headless)
+        run: cargo test --workspace
+      - name: Build release binary
+        run: cargo build --release -p mindmap-app --bin mind-my-business
+      - name: Benchmark smoke
+        if: runner.os == 'Linux'
+        run: cargo run --release -p mindmap-app --example benchmark

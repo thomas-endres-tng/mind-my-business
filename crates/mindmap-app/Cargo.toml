@@ -1,0 +1,25 @@
+[package]
+name = "mindmap-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mind-my-business"
+path = "src/main.rs"
+
+[dependencies]
+mindmap-model = { path = "../mindmap-model" }
+mindmap-format = { path = "../mindmap-format" }
+mindmap-layout = { path = "../mindmap-layout" }
+mindmap-editor = { path = "../mindmap-editor" }
+mindmap-fs = { path = "../mindmap-fs" }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "x11", "wayland", "accesskit", "clipboard", "default_fonts", "system_fonts", "links"] }
+rfd = "0.18"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+tempfile.workspace = true

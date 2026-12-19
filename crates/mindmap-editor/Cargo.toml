@@ -1,0 +1,14 @@
+[package]
+name = "mindmap-editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+mindmap-model = { path = "../mindmap-model" }
+mindmap-layout = { path = "../mindmap-layout" }
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
