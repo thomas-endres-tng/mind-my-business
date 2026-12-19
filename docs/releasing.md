@@ -34,13 +34,15 @@ name.
 Forgejo has no hosted runner fleet; the repository's Forgejo runner must provide runners with
 labels matching the matrix (`ubuntu-latest`, `windows-latest`, `macos-latest`). If your runners use
 different labels (`docker`, `linux`, etc.), update the matrix `os` values in
-`.forgejo/workflows/release.yml` accordingly. The build step installs a minimal Rust toolchain via
+`.forgejo/workflows/release.yml` accordingly. The build step installs a Rust toolchain via
 rustup, so runners only need network access to `static.rust-lang.org` / `sh.rustup.rs` and a C
 toolchain for the platform (Xcode CLT on macOS, MSVC build tools on Windows).
 
-The release action uses Forgejo's automatic job token (`forge.token`) by default; the token must
-be allowed to write repository releases (`permissions: contents: write`, or adjust repository
-token permissions).
+Forgejo does not support the workflow `permissions:` field (including it causes the job to be
+ignored with a warning), so the Forgejo workflow omits it. The release action uses Forgejo's
+automatic job token (`forge.token`) by default, which has repository write access for tag pushes.
+If your Forgejo instance restricts the automatic token, create an authorized integration/token with
+`write:repository` permission and pass it via a secret to the `token` input of the release step.
 
 ## Local verification
 
