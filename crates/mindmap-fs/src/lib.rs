@@ -847,18 +847,24 @@ mod tests {
 
     #[test]
     fn recent_files_management() {
+        let dir = tempdir().unwrap();
         let mut recent = Vec::new();
-        for i in 0..12 {
-            add_recent(&mut recent, Path::new(&format!("/tmp/file{i}.mm")));
+        let paths: Vec<PathBuf> = (0..12)
+            .map(|i| dir.path().join(format!("file{i}.mm")))
+            .collect();
+        for path in &paths {
+            add_recent(&mut recent, path);
         }
         assert_eq!(recent.len(), 10);
-        assert_eq!(recent[0], PathBuf::from("/tmp/file11.mm"));
-        add_recent(&mut recent, Path::new("/tmp/file5.mm"));
+        assert_eq!(recent[0], paths[11]);
+        let file5 = paths[5].clone();
+        add_recent(&mut recent, &file5);
         assert_eq!(recent.len(), 10);
-        assert_eq!(recent[0], PathBuf::from("/tmp/file5.mm"));
-        assert_eq!(recent.iter().filter(|p| p.ends_with("file5.mm")).count(), 1);
-        remove_recent(&mut recent, Path::new("/tmp/file5.mm"));
-        assert!(!recent.iter().any(|p| p.ends_with("file5.mm")));
+        assert_eq!(recent[0], file5);
+        assert_eq!(recent.iter().filter(|p| **p == file5).count(), 1);
+        remove_recent(&mut recent, &file5);
+        assert!(!recent.iter().any(|p| **p == file5));
+        assert_eq!(recent.len(), 9);
     }
 
     #[test]

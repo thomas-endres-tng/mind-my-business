@@ -25,7 +25,7 @@ name.
 3. A single release job downloads all artifacts, adds `LICENSE`, `README.md`,
    `THIRD_PARTY_NOTICES.md`, generates `SHA256SUMS.txt`, and creates/publishes the release on the
    hosting platform:
-   - GitHub: `softprops/action-gh-release@v2` with generated release notes.
+   - GitHub: `softprops/action-gh-release@v3` with generated release notes.
    - Forgejo: `https://code.forgejo.org/actions/forgejo-release@v2` (`direction: upload`,
      `override: "true"`).
 
