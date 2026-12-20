@@ -1200,7 +1200,10 @@ mod tests {
         let right = doc.expect_node(root.children()[1]);
         assert_eq!(right.side, Side::Right);
         assert_eq!(right.unknown_children.len(), 1);
-        assert_eq!(doc.map_meta().version.as_deref(), Some("mind-my-business 0.1.0"));
+        assert_eq!(
+            doc.map_meta().version.as_deref(),
+            Some("mind-my-business 0.1.0")
+        );
         assert_eq!(doc.map_meta().before_root.len(), 2); // comment + pins
         assert_eq!(doc.map_meta().after_root.len(), 1); // labels
     }
@@ -1267,7 +1270,8 @@ mod tests {
 
     #[test]
     fn encoding_handling() {
-        let xml = r##"<map version="mind-my-business 0.1.0"><node TEXT="Grüße 😀" ID="ID_1"/></map>"##;
+        let xml =
+            r##"<map version="mind-my-business 0.1.0"><node TEXT="Grüße 😀" ID="ID_1"/></map>"##;
         // UTF-8 BOM
         let mut with_bom = vec![0xEF, 0xBB, 0xBF];
         with_bom.extend_from_slice(xml.as_bytes());

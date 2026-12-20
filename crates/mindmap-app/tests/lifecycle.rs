@@ -511,10 +511,7 @@ fn full_app_lifecycle_on_realistic_map() {
         .iter()
         .map(|(_, n)| n.unknown_children.len())
         .sum();
-    assert!(
-        saved_raw >= original_raw,
-        "unsupported content preserved"
-    );
+    assert!(saved_raw >= original_raw, "unsupported content preserved");
     let added = parsed
         .document
         .iter()

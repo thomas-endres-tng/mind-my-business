@@ -225,7 +225,10 @@ fn modern_fixture_core_properties_are_read() {
     let res = load_fixture("features.mm");
     assert!(res.warnings.is_empty(), "{:?}", res.warnings);
     let doc = &res.document;
-    assert_eq!(doc.map_meta().version.as_deref(), Some("mind-my-business 0.1.0"));
+    assert_eq!(
+        doc.map_meta().version.as_deref(),
+        Some("mind-my-business 0.1.0")
+    );
 
     let root = doc.expect_node(doc.root_id());
     assert_eq!(root.text, "New Mindmap");
