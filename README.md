@@ -37,14 +37,6 @@ The project was specified first as an OpenSpec change in
 - Native file dialogs, drag-and-drop file opening, recent files, per-user JSON settings,
   high-DPI awareness, baseline keyboard accessibility, and no network/telemetry.
 
-### Explicit non-goals
-
-Plugins, scripting, formulas, AI, spell checking, export/print, editing or rendering of notes,
-attributes, tags, icons, images and links between nodes, multiple views/tabs, drag-and-drop node
-moving, multi-selection, subtree clipboard, search/find, preferences UI, dark theme, map-level
-background editing, automatic edge-color palettes, layout modes other than the classic two-sided
-horizontal map, animations, UI localization.
-
 ## Architecture
 
 Cargo workspace with strict separation between headless logic and the egui desktop shell:
