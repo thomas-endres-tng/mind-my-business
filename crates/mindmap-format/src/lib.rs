@@ -105,6 +105,11 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<LoadResult, LoadError> {
         Cow::Borrowed(t) => sanitize_input(t),
         Cow::Owned(t) => Cow::Owned(sanitize_input(&t).into_owned()),
     };
+    let repaired = match repair_surrogate_refs(&text) {
+        Cow::Owned(t) => Some(t),
+        Cow::Borrowed(_) => None,
+    };
+    let text = repaired.map_or(text, Cow::Owned);
     let (declared_encoding, body_start) = read_xml_declaration(&text);
     if let Some(enc) = declared_encoding
         && !source_encoding.accepts_declaration(&enc)
@@ -181,6 +186,78 @@ fn decode_bytes(bytes: &[u8]) -> Result<(Cow<'_, str>, SourceEncoding), LoadErro
         SourceEncoding::Utf16Be
     };
     Ok((Cow::Owned(text), encoding))
+}
+
+/// Java-based editors (FreeMind, Freeplane) write characters outside the BMP (e.g.
+/// emoji) as UTF-16 surrogate pairs of character references (`&#55357;&#56842;`),
+/// which XML forbids. Pairs are combined into one reference to the real character;
+/// lone surrogates become U+FFFD, matching how other illegal characters are handled.
+/// Comments, CDATA sections and processing instructions are left untouched.
+fn repair_surrogate_refs(text: &str) -> Cow<'_, str> {
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'<' => {
+                let rest = &text[i..];
+                let skip = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
+                    .into_iter()
+                    .find(|(open, _)| rest.starts_with(open));
+                i = match skip {
+                    Some((open, close)) => rest[open.len()..]
+                        .find(close)
+                        .map_or(bytes.len(), |p| i + open.len() + p + close.len()),
+                    None => i + 1,
+                };
+            }
+            b'&' => {
+                let Some((unit, len)) = surrogate_ref(&text[i..]) else {
+                    i += 1;
+                    continue;
+                };
+                out.push_str(&text[copied..i]);
+                i += len;
+                let mut ch = '\u{FFFD}';
+                if (0xD800..0xDC00).contains(&unit)
+                    && let Some((low, low_len)) = surrogate_ref(&text[i..])
+                    && (0xDC00..0xE000).contains(&low)
+                {
+                    i += low_len;
+                    ch = char::from_u32(0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00))
+                        .expect("surrogate pair decodes to a valid scalar value");
+                }
+                out.push_str(&format!("&#x{:X};", u32::from(ch)));
+                copied = i;
+            }
+            _ => i += 1,
+        }
+    }
+    if copied == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[copied..]);
+    Cow::Owned(out)
+}
+
+/// Parses a character reference at the start of `s` and returns its value and
+/// byte length if it denotes a UTF-16 surrogate code unit.
+fn surrogate_ref(s: &str) -> Option<(u32, usize)> {
+    let body = s.strip_prefix("&#")?;
+    let end = body.bytes().take(12).position(|b| b == b';')?;
+    let digits = &body[..end];
+    let (digits, radix) = match digits.strip_prefix('x') {
+        Some(hex) => (hex, 16),
+        None => (digits, 10),
+    };
+    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    let value = u32::from_str_radix(digits, radix).ok()?;
+    (0xD800..0xE000)
+        .contains(&value)
+        .then_some((value, 2 + end + 1))
 }
 
 /// Returns the declared encoding (if any) and the byte offset after the XML declaration.
@@ -1522,6 +1599,29 @@ mod tests {
         let char_ref = parse_bytes(b"<map><node TEXT=\"&#1;\" ID=\"ID_1\"/></map>").unwrap();
         let root = char_ref.document.expect_node(char_ref.document.root_id());
         assert_eq!(root.text, "\u{FFFD}");
+    }
+
+    /// FreeMind/Freeplane write emoji as surrogate-pair character references.
+    #[test]
+    fn surrogate_pair_char_refs_are_combined() {
+        let xml = "<map><node TEXT=\"a&#55357;&#56842;b\" ID=\"ID_1\">\
+            <richcontent>x&#xD83D;&#xDE0A;y&#55357;z&#56842;<!--&#55357;--></richcontent>\
+            </node></map>";
+        let res = parse_bytes(xml.as_bytes()).unwrap();
+        let doc = &res.document;
+        let root = doc.expect_node(doc.root_id());
+        assert_eq!(root.text, "a\u{1F60A}b");
+        let out = serialize(doc);
+        assert!(out.contains("x\u{1F60A}y\u{FFFD}z\u{FFFD}"), "{out}");
+        assert!(out.contains("<!--&#55357;-->"), "{out}");
+        assert_eq!(
+            serialize(&parse_bytes(out.as_bytes()).unwrap().document),
+            out
+        );
+        assert!(matches!(
+            repair_surrogate_refs("<map>&#128522;&amp;&#xyz;</map>"),
+            Cow::Borrowed(_)
+        ));
     }
 
     /// Found by fuzzing: the reader accepted `D"` as an attribute name and the
