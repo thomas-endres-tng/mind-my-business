@@ -137,7 +137,8 @@ impl Editor {
         self.nav_history.len()
     }
 
-    fn resolved_side(layout: &LayoutResult, node: NodeId) -> Side {
+    /// The side a node is drawn on. Side-less root children are drawn on the right.
+    pub(crate) fn resolved_side(layout: &LayoutResult, node: NodeId) -> Side {
         layout.resolved_side(node).unwrap_or(Side::Right)
     }
 

@@ -423,11 +423,22 @@ impl AppState {
                 ("Add child", "Tab".to_string()),
                 ("Add sibling after", "Enter".to_string()),
                 ("Add sibling before", "Shift+Enter".to_string()),
-                ("Edit text", "F2 / double-click".to_string()),
-                ("Commit edit", "Enter (Shift+Enter for newline)".to_string()),
+                (
+                    "Edit text (typing replaces the label; Esc cancels, Cmd/Ctrl+Z restores)",
+                    "F2 / double-click / start typing".to_string(),
+                ),
+                ("Add branch right (root)", "Enter".to_string()),
+                ("Add branch left (root context menu)", "none".to_string()),
+                ("Commit edit (Shift+Enter for newline)", "Enter".to_string()),
                 ("Cancel edit", "Esc".to_string()),
-                ("Delete subtree", "Delete / Backspace".to_string()),
-                ("Move up / down", format!("{modifier}+Up / {modifier}+Down")),
+                (
+                    "Delete subtree (selects the parent)",
+                    "Delete / Backspace".to_string(),
+                ),
+                (
+                    "Move up / down (root branch: wraps, keeps side)",
+                    format!("{modifier}+Up / {modifier}+Down"),
+                ),
                 (
                     "Promote / demote",
                     format!("{modifier}+Left / {modifier}+Right"),
@@ -448,8 +459,8 @@ impl AppState {
                 ),
                 ("Zoom at pointer", format!("{modifier}+wheel / pinch")),
                 (
-                    "Text editing",
-                    format!("{modifier}+C/V/X/A/Z inside node editor"),
+                    "Text editing (inside node editor)",
+                    format!("{modifier}+C/V/X/A/Z"),
                 ),
             ];
             egui::ScrollArea::vertical()

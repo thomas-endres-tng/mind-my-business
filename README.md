@@ -11,12 +11,18 @@ The project was specified first as an OpenSpec change in
 
 - Open, edit, and save `.mm` maps (UTF-8/UTF-16, any `version` attribute).
 - Quick-action toolbar below the menu bar with vector icons and labels: **Add Child**, **Add Sibling**, **Edit Node**, **Delete Node**.
-- Create child/sibling nodes, edit text in place (multi-line, IME, Unicode), delete subtrees,
-  reorder siblings, promote/demote, fold/unfold.
+- Create child/sibling nodes, edit text in place (multi-line, IME, Unicode), delete subtrees
+  (selecting the parent), reorder siblings, promote/demote, fold/unfold.
+- Root branches without a stored side are drawn on the right, like Freeplane; explicit left/right
+  sides (`POSITION`) are preserved. Root branches can be added on either side from the root's
+  context menu, and any root branch can be moved up/down one slot within its own side group
+  (explicit left branches together, right and side-less branches together), wrapping inside that
+  group and never changing its side.
 - Color node text, node background, and incoming edges; reset colors; 16-color palette plus
   `#rrggbb` hex input with validation and preview.
 - Deterministic automatic two-sided tree layout with text wrapping, exact spacing, fold-aware
-  hiding, and configurable side placement (`POSITION`).
+  hiding, and explicit side placement (`POSITION`); side-less root branches are always on the
+  right.
 - Keyboard and mouse navigation with strict indentation rules: Left/Right move exactly one
   indentation level (parent/direct child, preferred remembered child path), never skipping levels;
   Up/Down stay on the current indentation level (nearest visible node above/below at same depth
@@ -114,12 +120,13 @@ Shortcuts** dialog lists all bindings.
 | Save / Save As | Primary+S / Primary+Shift+S |
 | Quit | Primary+Q (macOS menu/OS close on other platforms) |
 | Undo / Redo | Primary+Z / Primary+Shift+Z (Primary+Y on Windows/Linux) |
-| Add child | Tab |
-| Add sibling after / before | Enter / Shift+Enter |
-| Edit text | F2 or double-click |
+| Add child | Tab (on the root: last branch on the right, without an explicit side) |
+| Add sibling after / before | Enter / Shift+Enter (on the root: both add a last branch on the right; on a root branch: sibling after / before on the same side) |
+| Add branch left / right on the root | Right-click the root → Add Branch Left (no shortcut; writes `POSITION="top_or_left"`) / Add Branch Right (Enter; same as Enter/Shift+Enter/Tab on the root, no `POSITION`) |
+| Edit text | Start typing (replaces the label), F2 or double-click |
 | Commit edit / newline / cancel | Enter / Shift+Enter / Esc |
-| Delete subtree | Delete or Backspace |
-| Move up / down | Primary+Up / Primary+Down |
+| Delete subtree | Delete or Backspace (selects the parent) |
+| Move up / down | Primary+Up / Primary+Down (a root branch moves one slot within its own side group: explicit left branches together, right and side-less branches together; wraps first <-> last inside that group, keeps its side, and is disabled when the group has only one branch; holding the key does not repeat the move) |
 | Promote / demote | Primary+Left / Primary+Right |
 | Toggle fold | Space |
 | Unfold and select first child | Shift+Space |

@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::text::CCursorRange;
+use eframe::egui::widgets::text_edit::TextEditState;
 use eframe::egui::{
     self, Align, CursorIcon, FontId, Key, Layout, Modifiers, PointerButton, Pos2, Rect as EguiRect,
     Sense, TextEdit, Ui, UiBuilder, Vec2 as EguiVec2,
@@ -304,6 +305,20 @@ impl AppState {
         if self.edit_focus_pending {
             ctx.memory_mut(|m| m.request_focus(edit_widget_id()));
             self.edit_focus_pending = false;
+            // Typing replaces the label before the editor is shown, so seed the original text
+            // as the state Cmd+Z returns to. Start from a fresh state so undo and cursor
+            // history from earlier edit sessions never leaks into this one.
+            let mut state = TextEditState::default();
+            let mut undoer = state.undoer();
+            undoer.add_undo(&(
+                CCursorRange::default(),
+                self.editor
+                    .edit_session()
+                    .map(|s| s.original_text().to_owned())
+                    .unwrap_or_default(),
+            ));
+            state.set_undoer(undoer);
+            state.store(&ctx, edit_widget_id());
         }
 
         let inner = EguiRect::from_min_max(
@@ -340,6 +355,7 @@ impl AppState {
         if let Some(placement) = pending_cursor {
             let range = match placement {
                 CursorPlacement::SelectAll => CCursorRange::select_all(&output.galley),
+                CursorPlacement::End => CCursorRange::one(output.galley.end()),
                 CursorPlacement::AtPos(pos) => {
                     let local =
                         EguiVec2::new(pos.x - output.galley_pos.x, pos.y - output.galley_pos.y);

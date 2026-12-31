@@ -11,12 +11,33 @@ or macOS/Windows version), and results per release.
 - [ ] Launch with a missing path and with malformed `.mm`: stderr error, exit code 1, no window.
 - [ ] Open a real `.mm` map with notes/icons/styles; edit and save; reopen it and confirm
       unsupported content is still present in the file.
-- [ ] Create child (Tab), sibling (Enter), previous sibling (Shift+Enter); cancel with Esc.
-- [ ] Edit text with F2 and double-click; Shift+Enter newline; IME composition text; Enter commits
+- [ ] Create child (Tab), sibling (Enter), previous sibling (Shift+Enter); cancel with Esc. On the
+      root Enter, Shift+Enter and Tab all add a last branch on the right (no `POSITION` written).
+- [ ] Open a map whose root branches have no `POSITION`: all root branches appear on the right.
+      On a root branch Enter adds a sibling after and Shift+Enter one before on the same side; a
+      branch without a side gets a sibling without a side (no `POSITION`).
+- [ ] Right-click the root: `Add Child` (Tab), `Add Branch Right` (Enter) and
+      `Add Branch Left` (no shortcut) appear. `Add Branch Right` adds a side-less last branch on
+      the right (no `POSITION` written), same as Enter/Shift+Enter/Tab on the root.
+      `Add Branch Left` adds a last branch on the left and writes `POSITION="top_or_left"`; no
+      keyboard shortcut adds a left branch.
+- [ ] Edit text with F2, double-click, or by typing (typing replaces the label, Esc or Undo
+      restores it); Shift+Enter newline; IME composition text; Enter commits
       and does not commit while IME candidate window is open; Tab commits; click elsewhere commits
-      and then selects the clicked node.
+      and then selects the clicked node. Whitespace and Cmd/Ctrl/Alt combinations do not start
+      editing; a character typed in the same frame as an arrow key only navigates.
+- [ ] Known input limit: text input methods (IME) and AltGr combinations do not start editing by
+      typing; use F2 or double-click instead. Not verified with a real IME.
 - [ ] Undo/redo all operations; undo back to save point clears dirty `*` marker.
-- [ ] Move up/down, promote/demote; verify disabled at boundaries; selection stays on moved node.
+- [ ] Move up/down, promote/demote; verify disabled where inapplicable; selection stays on moved
+      node. On a root branch Move Up/Down moves one slot within its own side group (explicit left
+      branches together, right and side-less branches together, each in child order), wraps first
+      <-> last inside that group, never changes the branch's side, and Undo restores the previous
+      order. When the group has a single branch, Move Up/Down are disabled and do nothing (no
+      undo entry, document not marked dirty); a single left branch among right branches cannot be
+      moved and creates no undo entry. Holding Primary+Up/Down (key repeat) does not repeat a
+      move. On the root Move Up/Down does nothing.
+- [ ] Delete a non-root node: its parent is selected.
 - [ ] Color dialog: palette, None (Reset), valid/invalid hex, Enter apply, Esc cancel, preview.
 - [ ] Fold with Space, Shift+Space, fold indicator click; Space+drag pans without folding.
 - [ ] Arrow-key navigation on both left and right branches; folded node expands before entering.

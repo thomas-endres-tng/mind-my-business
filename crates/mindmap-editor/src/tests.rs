@@ -130,11 +130,255 @@ fn add_sibling_after_and_before_order_and_sides() {
     e.set_edit_text("C");
     e.commit_edit(0);
     assert_eq!(e.doc.children(root), &[c, a, b]);
+    assert_eq!(e.doc.expect_node(c).side, Side::Left);
+    assert_eq!(e.doc.expect_node(a).side, Side::Left);
+    assert_eq!(e.doc.expect_node(b).side, Side::Left);
     e.select_node(root, 0);
     let d = e.add_sibling_after(0).unwrap();
     e.set_edit_text("D");
     e.commit_edit(0);
     assert_eq!(e.doc.children(root), &[c, a, b, d]);
+    assert_eq!(e.doc.expect_node(d).side, Side::Inherit);
+    e.select_node(root, 0);
+    let d2 = e.add_sibling_before(0).unwrap();
+    e.set_edit_text("D2");
+    e.commit_edit(0);
+    assert_eq!(e.doc.children(root), &[c, a, b, d, d2]);
+    assert_eq!(e.doc.expect_node(d2).side, Side::Inherit);
+}
+
+#[test]
+fn add_sibling_next_to_sideless_branch_keeps_side_inherit() {
+    let mut e = Editor::new(0);
+    let root = e.doc.root_id();
+    let name = |e: &mut Editor, id: NodeId, text: &str| {
+        e.set_edit_text(text);
+        e.commit_edit(0);
+        assert_eq!(e.selection, id);
+    };
+    let a = e.add_root_branch(Side::Inherit, 0).unwrap();
+    name(&mut e, a, "A");
+    e.select_node(a, 0);
+    let b = e.add_sibling_after(0).unwrap();
+    name(&mut e, b, "B");
+    assert_eq!(e.doc.children(root), &[a, b]);
+    e.select_node(a, 0);
+    let c = e.add_sibling_before(0).unwrap();
+    name(&mut e, c, "C");
+    assert_eq!(e.doc.children(root), &[c, a, b]);
+    assert_eq!(e.doc.expect_node(c).side, Side::Inherit);
+    assert_eq!(e.doc.expect_node(a).side, Side::Inherit);
+    assert_eq!(e.doc.expect_node(b).side, Side::Inherit);
+}
+
+#[test]
+fn move_root_branch_wraps_within_its_side() {
+    let texts = |e: &Editor| -> Vec<String> {
+        let root = e.doc.root_id();
+        e.doc
+            .children(root)
+            .iter()
+            .map(|id| e.doc.expect_node(*id).text.clone())
+            .collect()
+    };
+    let setup = || {
+        let mut e = Editor::new(0);
+        for text in ["a", "b", "c"] {
+            e.add_root_branch(Side::Inherit, 0).unwrap();
+            e.set_edit_text(text);
+            e.commit_edit(0);
+        }
+        e
+    };
+    let cases: [(&str, bool, [&str; 3]); 5] = [
+        ("a", false, ["b", "a", "c"]),
+        ("c", true, ["a", "c", "b"]),
+        ("b", true, ["b", "a", "c"]),
+        ("a", true, ["b", "c", "a"]),
+        ("c", false, ["c", "a", "b"]),
+    ];
+    for (selected, up, expected) in cases {
+        let mut e = setup();
+        let root = e.doc.root_id();
+        let target = e
+            .doc
+            .children(root)
+            .iter()
+            .copied()
+            .find(|id| e.doc.expect_node(*id).text == selected)
+            .unwrap();
+        e.select_node(target, 0);
+        let moved = if up {
+            e.move_selected_up()
+        } else {
+            e.move_selected_down()
+        };
+        assert!(moved, "{selected} up={up}");
+        assert_eq!(texts(&e), expected, "{selected} up={up}");
+        assert_eq!(e.selection, target);
+        assert_eq!(e.doc.expect_node(target).side, Side::Inherit);
+    }
+}
+
+#[test]
+fn move_root_branch_mixed_sides_stays_within_side_group() {
+    let setup = || {
+        let mut e = Editor::new(0);
+        let add = |e: &mut Editor, side: Side, text: &str| {
+            let id = e.add_root_branch(side, 0).unwrap();
+            e.set_edit_text(text);
+            e.commit_edit(0);
+            id
+        };
+        let r1 = add(&mut e, Side::Right, "r1");
+        let l1 = add(&mut e, Side::Left, "l1");
+        let r2 = add(&mut e, Side::Right, "r2");
+        let l2 = add(&mut e, Side::Left, "l2");
+        (e, r1, l1, r2, l2)
+    };
+
+    let (mut e, r1, l1, r2, l2) = setup();
+    let root = e.doc.root_id();
+    assert_eq!(e.doc.children(root), &[r1, l1, r2, l2]);
+    e.select_node(l1, 0);
+    assert!(e.move_selected_down());
+    assert_eq!(e.doc.children(root), &[r1, r2, l2, l1]);
+    assert_eq!(e.doc.expect_node(l1).side, Side::Left);
+    assert_eq!(e.doc.expect_node(l2).side, Side::Left);
+    assert_eq!(e.doc.expect_node(r1).side, Side::Right);
+    assert_eq!(e.doc.expect_node(r2).side, Side::Right);
+    assert_eq!(e.selection, l1);
+
+    let (mut e, r1, l1, r2, l2) = setup();
+    let root = e.doc.root_id();
+    e.select_node(r1, 0);
+    assert!(e.move_selected_down());
+    assert_eq!(e.doc.children(root), &[l1, r2, r1, l2]);
+    assert_eq!(e.doc.expect_node(r1).side, Side::Right);
+    assert_eq!(e.doc.expect_node(r2).side, Side::Right);
+    assert_eq!(e.doc.expect_node(l1).side, Side::Left);
+    assert_eq!(e.doc.expect_node(l2).side, Side::Left);
+    assert_eq!(e.selection, r1);
+}
+
+#[test]
+fn move_root_branch_singleton_group_is_noop() {
+    let mut e = Editor::new(0);
+    let root = e.doc.root_id();
+    let only = e.add_root_branch(Side::Right, 0).unwrap();
+    e.set_edit_text("only");
+    e.commit_edit(0);
+    e.select_node(only, 0);
+    e.mark_saved();
+    let undo_len = e.undo_len();
+    assert!(!e.can_move_up());
+    assert!(!e.can_move_down());
+    assert!(!e.move_selected_up());
+    assert!(!e.move_selected_down());
+    assert_eq!(e.undo_len(), undo_len);
+    assert!(!e.dirty());
+
+    e.select_node(root, 0);
+    assert!(!e.can_move_up());
+    assert!(!e.can_move_down());
+    assert!(!e.move_selected_up());
+    assert!(!e.move_selected_down());
+
+    let mut e = Editor::new(0);
+    let root = e.doc.root_id();
+    let add = |e: &mut Editor, side: Side, text: &str| {
+        let id = e.add_root_branch(side, 0).unwrap();
+        e.set_edit_text(text);
+        e.commit_edit(0);
+        id
+    };
+    let l = add(&mut e, Side::Left, "l");
+    let a = add(&mut e, Side::Inherit, "a");
+    let b = add(&mut e, Side::Inherit, "b");
+    e.select_node(l, 0);
+    e.mark_saved();
+    let undo_len = e.undo_len();
+    assert!(!e.can_move_up());
+    assert!(!e.can_move_down());
+    assert!(!e.move_selected_up());
+    assert!(!e.move_selected_down());
+    assert_eq!(e.undo_len(), undo_len);
+    assert!(!e.dirty());
+    assert_eq!(e.doc.children(root), &[l, a, b]);
+
+    e.select_node(a, 0);
+    assert!(e.can_move_up());
+    assert!(e.can_move_down());
+    assert!(e.move_selected_up());
+    assert_eq!(e.doc.children(root), &[l, b, a]);
+    assert_eq!(e.selection, a);
+    assert_eq!(e.doc.expect_node(a).side, Side::Inherit);
+    assert_eq!(e.doc.expect_node(b).side, Side::Inherit);
+    assert!(e.dirty());
+}
+
+#[test]
+fn move_root_branch_wrap_undo_and_redo_restore_order() {
+    let mut e = Editor::new(0);
+    let root = e.doc.root_id();
+    let add = |e: &mut Editor, text: &str| {
+        let id = e.add_root_branch(Side::Inherit, 0).unwrap();
+        e.set_edit_text(text);
+        e.commit_edit(0);
+        id
+    };
+    let a = add(&mut e, "a");
+    let b = add(&mut e, "b");
+    let c = add(&mut e, "c");
+    e.select_node(root, 0);
+    assert!(e.navigate(Direction::Right, &layout(&e)));
+    assert!(e.navigation_history_len() > 0);
+    e.selection = a;
+    assert!(e.move_selected_up());
+    assert_eq!(e.doc.children(root), &[b, c, a]);
+    assert_eq!(e.selection, a);
+    assert_eq!(e.navigation_history_len(), 0);
+    assert!(e.undo());
+    assert_eq!(e.doc.children(root), &[a, b, c]);
+    assert_eq!(
+        e.navigation_history_len(),
+        0,
+        "undo drops back/forward targets"
+    );
+    assert!(e.redo());
+    assert_eq!(e.doc.children(root), &[b, c, a]);
+    assert_eq!(e.selection, a);
+}
+
+#[test]
+fn move_root_branch_undo_restores_order_and_clears_navigation_history() {
+    let mut e = Editor::new(0);
+    let root = e.doc.root_id();
+    let add = |e: &mut Editor, text: &str| {
+        let id = e.add_root_branch(Side::Inherit, 0).unwrap();
+        e.set_edit_text(text);
+        e.commit_edit(0);
+        id
+    };
+    let a = add(&mut e, "a");
+    let b = add(&mut e, "b");
+    let c = add(&mut e, "c");
+    e.select_node(root, 0);
+    assert!(e.navigate(Direction::Right, &layout(&e)));
+    assert!(e.navigation_history_len() > 0);
+    e.selection = b;
+    assert!(e.move_selected_up());
+    assert_eq!(e.doc.children(root), &[b, a, c]);
+    assert_eq!(
+        e.navigation_history_len(),
+        0,
+        "a move drops back/forward targets"
+    );
+    assert!(e.undo());
+    assert_eq!(e.doc.children(root), &[a, b, c]);
+    assert_eq!(e.doc.expect_node(a).side, Side::Inherit);
+    assert_eq!(e.doc.expect_node(b).side, Side::Inherit);
+    assert_eq!(e.doc.expect_node(c).side, Side::Inherit);
 }
 
 #[test]
@@ -180,7 +424,7 @@ fn move_reorder_promote_demote() {
     assert!(e.move_selected_up());
     assert_eq!(e.doc.children(root), &[b, a]);
     assert_eq!(e.selection, b);
-    assert!(!e.can_move_up());
+    assert!(e.can_move_up());
     assert!(e.move_selected_down());
     assert_eq!(e.doc.children(root), &[a, b]);
 

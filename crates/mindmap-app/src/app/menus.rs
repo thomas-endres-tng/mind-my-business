@@ -55,7 +55,7 @@ impl AppState {
                         "Add Child",
                     )),
                 )
-                .on_hover_text("Add a child node to the selected node (Tab)");
+                .on_hover_text("Add a child node to the selected node (Tab; on the root: a branch on the right)");
             if add_child.clicked() {
                 add_child.surrender_focus();
                 self.queue(Action::AddChild);
@@ -68,7 +68,7 @@ impl AppState {
                         "Add Sibling",
                     )),
                 )
-                .on_hover_text("Add a sibling node after the selected node (Enter)");
+                .on_hover_text("Add a sibling node after the selected node (Enter; on the root: a branch on the right)");
             if add_sibling.clicked() {
                 add_sibling.surrender_focus();
                 self.queue(Action::AddSiblingAfter);
@@ -81,7 +81,7 @@ impl AppState {
                         "Edit Node",
                     )),
                 )
-                .on_hover_text("Edit the selected node's text (F2 or double-click)");
+                .on_hover_text("Edit the selected node's text (F2, double-click or start typing; typing replaces the label)");
             if edit_node.clicked() {
                 edit_node.surrender_focus();
                 self.queue(Action::EditText);
@@ -337,21 +337,31 @@ impl AppState {
         if Self::menu_button_item(ui, "Add Child", Some("Tab".into()), !edit_disabled) {
             self.queue(Action::AddChild);
         }
-        if Self::menu_button_item(
-            ui,
-            "Add Sibling After",
-            Some("Enter".into()),
-            !root_selected && !edit_disabled,
-        ) {
-            self.queue(Action::AddSiblingAfter);
-        }
-        if Self::menu_button_item(
-            ui,
-            "Add Sibling Before",
-            Some("Shift+Enter".into()),
-            !root_selected && !edit_disabled,
-        ) {
-            self.queue(Action::AddSiblingBefore);
+        if root_selected {
+            if Self::menu_button_item(ui, "Add Branch Right", Some("Enter".into()), !edit_disabled)
+            {
+                self.queue(Action::AddSiblingAfter);
+            }
+            if Self::menu_button_item(ui, "Add Branch Left", None, !edit_disabled) {
+                self.queue(Action::AddBranchLeft);
+            }
+        } else {
+            if Self::menu_button_item(
+                ui,
+                "Add Sibling After",
+                Some("Enter".into()),
+                !edit_disabled,
+            ) {
+                self.queue(Action::AddSiblingAfter);
+            }
+            if Self::menu_button_item(
+                ui,
+                "Add Sibling Before",
+                Some("Shift+Enter".into()),
+                !edit_disabled,
+            ) {
+                self.queue(Action::AddSiblingBefore);
+            }
         }
         if Self::menu_button_item(ui, "Edit Text", Some("F2".into()), !edit_disabled) {
             self.queue(Action::EditText);

@@ -3,6 +3,7 @@ use super::{
     PathMode, PendingAction,
 };
 use eframe::egui;
+use mindmap_model::Side;
 
 use crate::app::files::{default_dir_string, safe_pick_file};
 
@@ -53,6 +54,10 @@ impl AppState {
             }
             Action::AddChild => {
                 self.start_creation_with(|e, now| e.add_child(now));
+                self.relayout_and_reveal_selection(ctx);
+            }
+            Action::AddBranchLeft => {
+                self.start_creation_with(|e, now| e.add_root_branch(Side::Left, now));
                 self.relayout_and_reveal_selection(ctx);
             }
             Action::AddSiblingAfter => {

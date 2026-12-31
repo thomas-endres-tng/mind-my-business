@@ -1,7 +1,7 @@
 use eframe::egui::{self, Key, Modifiers};
 use mindmap_editor::Direction;
 
-use super::{Action, AppState};
+use super::{Action, AppState, CursorPlacement};
 
 impl AppState {
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -14,8 +14,30 @@ impl AppState {
         let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         let cmd = Modifiers::COMMAND;
 
+        let consume_non_repeat_key = |modifiers: Modifiers, key: Key| {
+            ctx.input_mut(|i| {
+                let mut non_repeat = false;
+                i.events.retain(|e| match e {
+                    egui::Event::Key {
+                        key: event_key,
+                        modifiers: event_modifiers,
+                        pressed: true,
+                        repeat,
+                        ..
+                    } if *event_key == key && event_modifiers.matches_logically(modifiers) => {
+                        non_repeat |= !*repeat;
+                        false
+                    }
+                    _ => true,
+                });
+                non_repeat
+            })
+        };
+
         // Text-focused widgets (e.g. path entry) are modal-gated; no other text widgets exist.
         let mut action: Option<Action> = None;
+        // Arrow keys and Escape move the selection without producing an action.
+        let mut navigated = false;
 
         if ctx.input_mut(|i| i.consume_key(cmd, Key::N)) {
             action = Some(Action::New);
@@ -33,9 +55,9 @@ impl AppState {
             action = Some(Action::Undo);
         } else if !cfg!(target_os = "macos") && ctx.input_mut(|i| i.consume_key(cmd, Key::Y)) {
             action = Some(Action::Redo);
-        } else if ctx.input_mut(|i| i.consume_key(cmd, Key::ArrowUp)) {
+        } else if consume_non_repeat_key(cmd, Key::ArrowUp) {
             action = Some(Action::MoveUp);
-        } else if ctx.input_mut(|i| i.consume_key(cmd, Key::ArrowDown)) {
+        } else if consume_non_repeat_key(cmd, Key::ArrowDown) {
             action = Some(Action::MoveDown);
         } else if ctx.input_mut(|i| i.consume_key(cmd, Key::ArrowLeft)) {
             action = Some(Action::Promote);
@@ -68,6 +90,7 @@ impl AppState {
         } else if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             let layout = self.layout.clone();
             self.editor.select_root(&layout);
+            navigated = true;
         } else {
             let directions = [
                 (Key::ArrowUp, Direction::Up),
@@ -80,6 +103,7 @@ impl AppState {
                     self.ensure_layout(ctx);
                     self.editor.navigate(dir, &self.layout);
                     self.invalidate_layout();
+                    navigated = true;
                     break;
                 }
             }
@@ -106,6 +130,31 @@ impl AppState {
                 } else {
                     action = Some(Action::ToggleFold);
                 }
+            }
+        }
+
+        // Typing a printable character edits the selected node and replaces its text.
+        if action.is_none() && !navigated {
+            let typed = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Text(t)
+                            if !t.trim().is_empty()
+                                && !i.modifiers.command
+                                && !i.modifiers.ctrl
+                                && !i.modifiers.alt =>
+                        {
+                            Some(t.as_str())
+                        }
+                        _ => None,
+                    })
+                    .collect::<String>()
+            });
+            if !typed.is_empty() {
+                self.start_edit_with_cursor(Some(CursorPlacement::End));
+                self.editor.set_edit_text(&typed);
+                self.edit_buffer = Some(typed);
             }
         }
 
